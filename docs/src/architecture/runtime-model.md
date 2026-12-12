@@ -36,7 +36,11 @@ the guest's store. Outputs already copied back to your Mac are unaffected.
   triggers replacement of a verified machine on the next start request. An
   SSH connection can trigger that request, including a status probe of a running guest.
 
-Startup and reset share a lock. HexBox pulls or builds the replacement before
+Activation, startup and reset share a lock. If a switch finishes before an
+older request gets the lock, HexBox rejects that request. Retry with the
+currently installed `hb`.
+
+HexBox pulls or builds the replacement before
 removing the existing machine. A failed pull or build leaves the disk intact.
 After successful setup it records the image identity and machine name together.
 
@@ -49,7 +53,12 @@ need before resetting.
 
 Changing the SSH user, port, idle settings or guest setup scripts updates the
 machine in place. Bootstrap starts the guest, so HexBox stops it again and
-boots with the new settings. The store survives.
+boots with the new settings. The store survives. HexBox publishes the idle
+flag, timeout and version together. It installs the init wrapper only after
+its dependencies are ready. On boot, the wrapper applies that policy before
+starting the image services. Startup waits for the requested version after
+setup. A missing version on a verified disk triggers setup again. A failed
+connection still stops repair.
 
 ## Starting and stopping
 

@@ -15,6 +15,8 @@ let
   changed = builtins.toFile "different-name" "FROM alpine";
   local = image recipe;
 in
+assert builtins.readFile local.containerfile == builtins.readFile recipe.imageContainerfile;
+assert (image base).containerfile == "";
 assert local.reference == "localhost/hexbox-builder:${local.generation}";
 assert local.generation != (image base).generation;
 assert local == image (recipe // { imageContainerfile = copy; });

@@ -16,6 +16,9 @@ export timeout_bin=timeout jq_bin=jq flock_bin=flock
 export fixture="$tmp" status_source="$root/scripts/machine-status.sh"
 log="$tmp/log"
 record="$workdir/machine-generation"
+export machine_request=active-wrapper
+mkdir -p "$workdir"
+echo "$machine_request" > "$workdir/active-machine"
 
 cat > "$machine_status" << 'EOF'
 #!/usr/bin/env bash
@@ -74,10 +77,18 @@ case "$1 $2" in
     [ ! -f stale ] || exit 1
     if [ "$(cat machine)" = stopped ]; then
       echo running > machine
-      cp version live
+      if [ -f delayed ] && [ "$7" = true ]; then
+        rm -f delayed live
+        (sleep 0.4; cp version live) </dev/null >/dev/null 2>&1 &
+      else
+        cp version live
+      fi
     fi
     case "$*" in
-      *bootstrap-version) cat live ;;
+      *bootstrap-version*)
+        [ ! -f transport-failure ] || exit 8
+        shift 9
+        exec /bin/sh -s live "$@" ;;
       *true | *preflight) ;;
       *) exit 3 ;;
     esac ;;
@@ -107,10 +118,17 @@ reject_command() {
 }
 
 echo missing > "$tmp/machine"
+touch "$tmp/delayed"
 lifecycle
 grep -Fxq 'machine create example/builder:latest --name nix-builder --cpus 4 --memory 8G --home-mount none' "$log"
 [ "$(cat "$record")" = "$machine_generation $machine_name" ]
 [ "$(cat "$tmp/live")" = "$bootstrap_version" ]
+
+# Old CLI invocations cannot undo a newly activated configuration.
+: > "$log"
+machine_request=previous-wrapper machine_generation=$(printf '%064d' 3) expect_failure
+machine_request=previous-wrapper machine_action=reset expect_failure
+[ ! -s "$log" ]
 
 # Existing disks survive interrupted metadata, malformed inspections and renames.
 : > "$log"
@@ -160,6 +178,20 @@ expect_failure
 rm "$tmp/interrupt"
 lifecycle
 [ "$(cat "$tmp/live")" = "$bootstrap_version" ]
+
+# A reachable guest can repair a missing marker. Transport errors are fatal.
+: > "$log"
+rm "$tmp/live"
+lifecycle
+grep -Fxq bootstrap "$log"
+[ "$(cat "$tmp/live")" = "$bootstrap_version" ]
+reject_command 'machine rm'
+: > "$log"
+touch "$tmp/transport-failure"
+expect_failure
+rm "$tmp/transport-failure"
+if grep -Fxq bootstrap "$log"; then exit 1; fi
+reject_command 'machine rm'
 
 # Neither a failed pull nor a failed custom build can tear down a working disk.
 machine_generation=$(printf '%064d' 2)

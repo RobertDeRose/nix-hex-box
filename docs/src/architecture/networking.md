@@ -25,6 +25,10 @@ The script:
 3. Runs `container machine run … socat`, which connects SSH straight to the
    SSH server inside the machine.
 
+During repair and reset, the login check uses only the final connection
+step. The builder has already started, so the login timeout covers SSH
+attempts and pauses without launching another startup.
+
 Because the connection goes through `container`, your Mac never needs to know
 the machine's IP address, which changes every time it boots, and no port is
 opened on your Mac.

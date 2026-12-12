@@ -126,6 +126,39 @@ create_machine() {
   return 1
 }
 
+# Run a short script as guest root. Its arguments are fixed paths or hashes.
+# Globals:
+#   timeout_bin, container_bin, machine_name
+# Arguments:
+#   Positional parameters for the script on stdin.
+guest_script() {
+  "$timeout_bin" 60 "$container_bin" machine run --root -i -n "$machine_name" /bin/sh -s "$@"
+}
+
+# Read the active marker, waiting after bootstrap for init to publish it.
+# Arguments:
+#   Optional expected version. Without it, an absent marker means repair.
+# Returns:
+#   Nonzero for failed transport, failed reads or a missed deadline.
+active_version() {
+  guest_script /nix/var/hexbox/bootstrap-version "$@" << 'GUEST'
+set -eu
+remaining=30
+while true; do
+  version=
+  if [ -e "$1" ]; then version=$(cat "$1"); fi
+  if [ "$#" = 1 ]; then printf '%s\n' "$version"; exit 0; fi
+  if [ "$version" = "$2" ]; then exit 0; fi
+  if [ "$remaining" = 0 ]; then
+    echo "hexbox: guest did not activate the requested bootstrap version" >&2
+    exit 1
+  fi
+  remaining=$((remaining - 1))
+  sleep 1
+done
+GUEST
+}
+
 # Bootstrap uses machine run, which boots the previous init and watchdog.
 # Stop again so the next boot loads the new guest configuration.
 # Globals:
@@ -137,6 +170,7 @@ bootstrap_and_boot() {
   "$bootstrap_machine"
   stop_machine
   boot_machine
+  active_version "$bootstrap_version"
 }
 
 # Accept an older unnamed hash only when it matches the requested image.
@@ -209,8 +243,7 @@ reconcile_machine() {
     "$timeout_bin" 5 "$container_bin" machine set -n "$machine_name" \
       cpus="$machine_create_cpus" memory="$machine_create_memory" home-mount="$machine_create_home_mount" > /dev/null
     boot_machine
-    current_version=$("$timeout_bin" 60 "$container_bin" machine run --root -i -n "$machine_name" \
-      /bin/cat /nix/var/hexbox/bootstrap-version < /dev/null)
+    current_version=$(active_version)
     if [ "$current_version" != "$bootstrap_version" ]; then
       bootstrap_and_boot
     fi
@@ -228,4 +261,8 @@ cd "$workdir" || exit 1
 # lock on exit, including interruption, without stale PID recovery.
 exec 9> lifecycle.lock
 "$flock_bin" -w 600 9
+if [ "$(cat active-machine)" != "$machine_request" ]; then
+  echo "hexbox: stale or missing active configuration. Retry with the currently installed hb." >&2
+  exit 1
+fi
 reconcile_machine "$machine_action"

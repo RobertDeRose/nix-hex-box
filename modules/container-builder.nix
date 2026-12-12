@@ -212,30 +212,33 @@ let
       exec /usr/bin/sudo -n -u ${escapeShellArg owner} -H /usr/bin/env PATH="$PATH" "$0"
     fi
   '';
+  # The store path covers all lifecycle settings. A retained CLI must match
+  # the activated program even when it acquires the lock after a switch.
+  machineScript = pkgs.writeShellScript "hexbox-machine" ''
+    set -euo pipefail
+    ${machineCommands}
+    machine_request=$0
+    machine_action=$1
+    machine_status=${machineStatusScript}
+    flock_bin=${pkgs.flock}/bin/flock
+    workdir=${escapeShellArg workDir}
+    image_tag=${escapeShellArg image.reference}
+    image_containerfile=${escapeShellArg image.containerfile}
+    image_context=${escapeShellArg customImageBuildContext}
+    bootstrap_machine=${machineBootstrapScript}
+    bootstrap_version=${bootstrapVersion}
+    machine_generation=${image.generation}
+    machine_create_cpus=${toString cfg.cpus}
+    machine_create_memory=${escapeShellArg cfg.memory}
+    machine_create_home_mount=${escapeShellArg cfg.homeMount}
+    ${builtins.readFile ./../scripts/container-machine-lifecycle.sh}
+  '';
   mkMachineScript =
     action:
     pkgs.writeShellScript "hexbox-${action}-machine" ''
       set -euo pipefail
       ${asOwner}
-      ${machineCommands}
-      machine_action=${action}
-      machine_status=${machineStatusScript}
-      flock_bin=${pkgs.flock}/bin/flock
-      workdir=${escapeShellArg workDir}
-      image_tag=${escapeShellArg image.reference}
-      image_containerfile=${
-        escapeShellArg (
-          if hasCustomImageContainerfile then "${workDir}/builder-image/Containerfile" else ""
-        )
-      }
-      image_context=${escapeShellArg customImageBuildContext}
-      bootstrap_machine=${machineBootstrapScript}
-      bootstrap_version=${bootstrapVersion}
-      machine_generation=${image.generation}
-      machine_create_cpus=${toString cfg.cpus}
-      machine_create_memory=${escapeShellArg cfg.memory}
-      machine_create_home_mount=${escapeShellArg cfg.homeMount}
-      ${builtins.readFile ./../scripts/container-machine-lifecycle.sh}
+      exec ${machineScript} ${action}
     '';
   startScript = mkMachineScript "start";
   resetScript = mkMachineScript "reset";
@@ -259,26 +262,30 @@ let
     container_port=${escapeShellArg (toString cfg.containerPort)}
 
     run_proxy() {
-      if ! "$start_container" >/dev/null; then
-        echo "hexbox: failed to start builder machine; run 'hb builder repair' and inspect readiness logs" >&2
-        exit 1
-      fi
-      if ! ${pkgs.coreutils}/bin/timeout -k 1 30 ${waitScript} 1 \
-        ${pkgs.coreutils}/bin/timeout --foreground 5 "$container_bin" machine run --root -i -n "$machine_name" \
-        socat - "TCP:127.0.0.1:$container_port,connect-timeout=5" </dev/null >/dev/null 2>&1; then
-        echo "hexbox: builder SSH did not become ready; run 'hb builder repair' and inspect readiness logs" >&2
-        exit 1
+      # Repair and reset already started the guest. A readiness probe
+      # only connects, keeping lifecycle commands outside its deadline.
+      if [ "''${1:-}" != --probe ]; then
+        if ! "$start_container" >/dev/null; then
+          echo "hexbox: failed to start builder machine; run 'hb builder repair' and inspect readiness logs" >&2
+          exit 1
+        fi
+        if ! ${pkgs.coreutils}/bin/timeout -k 1 30 ${waitScript} 1 \
+          ${pkgs.coreutils}/bin/timeout --foreground 5 "$container_bin" machine run --root -i -n "$machine_name" \
+          socat - "TCP:127.0.0.1:$container_port,connect-timeout=5" </dev/null >/dev/null 2>&1; then
+          echo "hexbox: builder SSH did not become ready; run 'hb builder repair' and inspect readiness logs" >&2
+          exit 1
+        fi
       fi
       exec "$container_bin" machine run --root -i -n "$machine_name" socat STDIO "TCP:127.0.0.1:$container_port"
     }
 
     if [ "$(/usr/bin/id -un)" = "$owner" ]; then
-      run_proxy
+      run_proxy "$@"
     fi
 
     if [ "$(/usr/bin/id -u)" = 0 ]; then
       owner_uid=$(/usr/bin/id -u "$owner")
-      exec /bin/launchctl asuser "$owner_uid" /usr/bin/sudo -n -u "$owner" -H /usr/bin/env PATH="$PATH" "$0"
+      exec /bin/launchctl asuser "$owner_uid" /usr/bin/sudo -n -u "$owner" -H /usr/bin/env PATH="$PATH" "$0" "$@"
     fi
 
     echo "hexbox: proxy must run as $owner or root" >&2
@@ -294,7 +301,7 @@ let
     interval_seconds=${escapeShellArg (toString cfg.readiness.intervalSeconds)}
     echo "[$(/bin/date)] waiting for SSH readiness on $host_alias" >> ${escapeShellArg readinessLogPath}
     if ${pkgs.coreutils}/bin/timeout -k 1 "$timeout_seconds" ${waitScript} "$interval_seconds" \
-      /usr/bin/ssh -F "$ssh_config" -o BatchMode=yes -o ConnectTimeout=2 "$host_alias" true >/dev/null 2>&1; then
+      /usr/bin/ssh -F "$ssh_config" -o "ProxyCommand=${proxyScript} --probe" -o BatchMode=yes -o ConnectTimeout=2 "$host_alias" true >/dev/null 2>&1; then
       echo "[$(/bin/date)] SSH is ready on $host_alias" >> ${escapeShellArg readinessLogPath}
       exit 0
     fi
@@ -589,30 +596,37 @@ in
       /usr/sbin/chown ${escapeShellArg owner}:staff ${escapeShellArg workDir}
       /bin/chmod 0700 ${escapeShellArg workDir}
 
-      ${optionalString hasCustomImageContainerfile ''
-        ${pkgs.coreutils}/bin/mkdir -p ${escapeShellArg "${workDir}/builder-image/context"}
-        ${pkgs.coreutils}/bin/install -m 0644 ${escapeShellArg "${cfg.imageContainerfile}"} ${escapeShellArg "${workDir}/builder-image/Containerfile"}
-      ''}
-      ${pkgs.coreutils}/bin/install -m 0755 ${bootstrapKeysScript} ${escapeShellArg "${workDir}/bootstrap-keys.sh"}
-      ${pkgs.coreutils}/bin/install -m 0755 ${machineBootstrapScript} ${escapeShellArg "${workDir}/bootstrap-machine.sh"}
-      ${pkgs.coreutils}/bin/install -m 0755 ${proxyScript} ${escapeShellArg "${workDir}/proxy.sh"}
-      ${pkgs.coreutils}/bin/install -m 0755 ${startScript} ${escapeShellArg "${workDir}/start-container.sh"}
-      ${pkgs.coreutils}/bin/install -m 0755 ${stopScript} ${escapeShellArg "${workDir}/stop-container.sh"}
-      ${pkgs.coreutils}/bin/install -m 0755 ${resetScript} ${escapeShellArg "${workDir}/reset-container.sh"}
-      ${pkgs.coreutils}/bin/install -m 0755 ${reconcileHostContainerInternalScript} ${escapeShellArg "${workDir}/reconcile-host-container-internal.sh"}
-      ${pkgs.coreutils}/bin/install -m 0755 ${sshWrapperScript} ${escapeShellArg "${workDir}/ssh-wrapper.sh"}
-      ${pkgs.coreutils}/bin/install -D -m 0755 ${helperScript} /usr/local/bin/hb
-      ${pkgs.coreutils}/bin/install -m 0644 ${userSshConfig} ${escapeShellArg "${workDir}/ssh_config"}
-      ${pkgs.coreutils}/bin/install -m 0644 ${rootSshConfig} ${escapeShellArg "${workDir}/ssh_config_root"}
-      # Create the builder's SSH keys on the first switch. Existing keys are kept.
-      /usr/bin/sudo -n -u ${escapeShellArg owner} -H ${bootstrapKeysScript} >/dev/null || true
-      : > ${escapeShellArg readinessLogPath}
-      /bin/chmod 0644 ${escapeShellArg readinessLogPath}
-      /usr/sbin/chown -R ${escapeShellArg owner}:staff ${escapeShellArg workDir}
+      (
+        set -e
+        exec 9<> ${escapeShellArg "${workDir}/lifecycle.lock"}
+        ${pkgs.flock}/bin/flock -w 600 9
+        ${optionalString hasCustomImageContainerfile ''
+          ${pkgs.coreutils}/bin/mkdir -p ${escapeShellArg "${workDir}/builder-image/context"}
+          ${pkgs.coreutils}/bin/install -m 0644 ${escapeShellArg image.containerfile} ${escapeShellArg "${workDir}/builder-image/Containerfile"}
+        ''}
+        ${pkgs.coreutils}/bin/install -m 0755 ${bootstrapKeysScript} ${escapeShellArg "${workDir}/bootstrap-keys.sh"}
+        ${pkgs.coreutils}/bin/install -m 0755 ${machineBootstrapScript} ${escapeShellArg "${workDir}/bootstrap-machine.sh"}
+        ${pkgs.coreutils}/bin/install -m 0755 ${proxyScript} ${escapeShellArg "${workDir}/proxy.sh"}
+        ${pkgs.coreutils}/bin/install -m 0755 ${startScript} ${escapeShellArg "${workDir}/start-container.sh"}
+        ${pkgs.coreutils}/bin/install -m 0755 ${stopScript} ${escapeShellArg "${workDir}/stop-container.sh"}
+        ${pkgs.coreutils}/bin/install -m 0755 ${resetScript} ${escapeShellArg "${workDir}/reset-container.sh"}
+        ${pkgs.coreutils}/bin/install -m 0755 ${reconcileHostContainerInternalScript} ${escapeShellArg "${workDir}/reconcile-host-container-internal.sh"}
+        ${pkgs.coreutils}/bin/install -m 0755 ${sshWrapperScript} ${escapeShellArg "${workDir}/ssh-wrapper.sh"}
+        ${pkgs.coreutils}/bin/install -D -m 0755 ${helperScript} /usr/local/bin/hb
+        ${pkgs.coreutils}/bin/install -m 0644 ${userSshConfig} ${escapeShellArg "${workDir}/ssh_config"}
+        ${pkgs.coreutils}/bin/install -m 0644 ${rootSshConfig} ${escapeShellArg "${workDir}/ssh_config_root"}
+        : > ${escapeShellArg readinessLogPath}
+        /bin/chmod 0644 ${escapeShellArg readinessLogPath}
 
-      if [ ! -e ${escapeShellArg sshKeyPath} ] || [ ! -e ${escapeShellArg "${sshKeyPath}.pub"} ] || [ ! -e ${escapeShellArg hostKeyPath} ] || [ ! -e ${escapeShellArg "${hostKeyPath}.pub"} ]; then
-        echo "warning: could not create the builder's SSH keys in ${workDir}; run ${workDir}/bootstrap-keys.sh to see why" >&2
-      fi
+        # A restored backup may still belong to root. The owner must be able
+        # to refresh the public keys and known_hosts on this switch.
+        /usr/sbin/chown -R ${escapeShellArg owner}:staff ${escapeShellArg workDir}
+        if ! /usr/bin/sudo -n -u ${escapeShellArg owner} -H ${bootstrapKeysScript} >/dev/null; then
+          echo "hexbox: could not refresh SSH keys and known_hosts in ${workDir}" >&2
+          exit 1
+        fi
+        ${pkgs.coreutils}/bin/install -m 0644 ${pkgs.writeText "hexbox-active-machine" "${machineScript}"} ${escapeShellArg "${workDir}/active-machine"}
+      )
     '';
 
     nix.distributedBuilds = true;

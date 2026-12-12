@@ -11,7 +11,9 @@ them by hand; change your configuration instead.
 ## Keys
 
 The first switch creates two key pairs. Later switches keep the private keys,
-restore any missing public halves and regenerate `known_hosts`.
+restore ownership of the state files, rebuild missing public halves and
+regenerate `known_hosts`. A failed refresh stops activation and reports the
+state directory.
 
 | File | What it is |
 |---|---|
@@ -42,9 +44,10 @@ again and run `hb builder reset`. A reset deletes the guest store.
 |---|---|
 | `ssh_config`, `ssh_config_root` | SSH settings for the two builder host names |
 | `machine-generation` | Image identity and machine name. Keep this record with the machine it describes |
-| `lifecycle.lock` | Serializes startup and reset. The OS releases the lock on exit |
+| `active-machine` | The Nix store path of the active lifecycle program. Older invocations cannot change the machine |
+| `lifecycle.lock` | Serializes activation, startup and reset. The OS releases the lock on exit |
 | `hexbox-readiness.log` | Start and outcome of each SSH wait. Each switch clears this log |
-| `builder-image/Containerfile` | A copy of your Containerfile, if you set `imageContainerfile` |
+| `builder-image/Containerfile` | A copy for inspection. Builds use the immutable recipe from the Nix store |
 
 ## Elsewhere
 
