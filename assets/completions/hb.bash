@@ -1,4 +1,4 @@
-# Generated from scripts/hb.sh by scripts/generate-hb-assets.sh.
+# Keep this completion in sync with the commands in scripts/hb.sh.
 # shellcheck shell=bash disable=SC2207
 # Complete hb commands, subcommands, and options for bash.
 _hb() {
@@ -14,11 +14,12 @@ _hb() {
   cmd="${COMP_WORDS[1]:-}"
   subcmd="${COMP_WORDS[2]:-}"
 
+  if [ "$COMP_CWORD" -eq 1 ]; then
+    COMPREPLY=($(compgen -W "builder doctor help --help -h --version -V" -- "$cur"))
+    return 0
+  fi
+
   case "$cmd" in
-    "")
-      COMPREPLY=($(compgen -W "builder doctor help --help -h --version -V" -- "$cur"))
-      return 0
-      ;;
     builder)
       if [ "$COMP_CWORD" -eq 2 ]; then
         COMPREPLY=($(compgen -W "status logs test repair reset gc inspect ssh help" -- "$cur"))
@@ -38,7 +39,7 @@ _hb() {
             return 0
           fi
 
-          COMPREPLY=($(compgen -W "-f --follow -n --lines <LINES> -h --help" -- "$cur"))
+          COMPREPLY=($(compgen -W "-f --follow -n --lines -h --help" -- "$cur"))
           return 0
           ;;
         help)
@@ -72,4 +73,4 @@ _hb() {
   esac
 }
 
-complete -F _hb -o nosort hb
+complete -F _hb hb

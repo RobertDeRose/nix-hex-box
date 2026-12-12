@@ -1,5 +1,5 @@
 #compdef hb
-# Generated from scripts/hb.sh by scripts/generate-hb-assets.sh.
+# Keep this completion in sync with the commands in scripts/hb.sh.
 
 local -a top_commands builder_commands builder_help_commands builder_log_targets builder_log_options
 local -a doctor_commands doctor_help_commands
@@ -51,6 +51,7 @@ case "$words[2]" in
     fi
     ;;
   help)
-    _describe 'command' doctor_commands
+    local -a help_topics=(builder doctor)
+    _describe 'command' help_topics
     ;;
 esac
