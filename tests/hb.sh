@@ -30,6 +30,10 @@ cat > "$tmp/nix" << 'EOF'
 echo "nix $*" >> "$LOG"
 case "$1" in
   build)
+    if [ "${IN_GUEST:-0}" = 1 ]; then
+      [ "$2" = --builders ] && [ -z "$3" ] || exit 13
+      case "$*" in *'--option substitute false'*'--expr'*'nonce = '* ) exit "${BUILD_RESULT:-0}" ;; *) exit 14 ;; esac
+    fi
     [ "$2" = --store ] && [ "$3" = ssh-ng://alternate ] &&
       [ "$4" = --builders ] && [ -z "$5" ] || exit 11
     exit "${BUILD_RESULT:-0}" ;;
@@ -37,7 +41,15 @@ case "$1" in
   *) exit 2 ;;
 esac
 EOF
-chmod +x "$tmp/status" "$tmp/container" "$tmp/nix"
+cat > "$tmp/ssh" << 'EOF'
+#!/bin/sh
+echo "ssh $*" >> "$LOG"
+[ "$1" = -F ] && [ "$2" = "$HB_SSH_CONFIG" ] && [ "$3" = alternate ] || exit 12
+# Run the command as the guest shell would, using the fake nix below.
+export IN_GUEST=1
+exec /bin/sh -c "$4"
+EOF
+chmod +x "$tmp/status" "$tmp/container" "$tmp/nix" "$tmp/ssh"
 hb() { bash assets/hb.sh "$@"; }
 
 export STATE=stopped
@@ -68,6 +80,17 @@ export NIX_CONFIG='builders = ssh-ng://other aarch64-linux'
 hb builder test
 if BUILD_RESULT=7 hb builder test; then exit 1; else [ "$?" -eq 7 ]; fi
 [ "$(grep 'nonce = ' "$LOG" | sort -u | wc -l)" -eq 2 ]
+# The legacy store cannot evaluate a derivation. Probe it first, then
+# run the same fresh build with the configured SSH alias on the guest.
+: > "$LOG"
+export HB_REMOTE_STORE=ssh://alternate
+if PING_RESULT=6 hb builder test; then exit 1; else [ "$?" -eq 6 ]; fi
+grep -Fxq 'nix store ping --store ssh://alternate' "$LOG"
+if grep -q '^ssh ' "$LOG"; then exit 1; fi
+hb builder test
+if BUILD_RESULT=8 hb builder test; then exit 1; else [ "$?" -eq 8 ]; fi
+[ "$(grep 'nonce = ' "$LOG" | sort -u | wc -l)" -eq 2 ]
+
 # A check budget includes both a long interval and a stuck child process.
 for probe in "false" "sleep 8"; do
   start=$SECONDS

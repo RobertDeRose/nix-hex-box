@@ -288,7 +288,7 @@ builder::logs() {
 
 # Build a fresh output directly in the configured remote store.
 # Globals:
-#   remote_store
+#   remote_store, ssh_config, host_alias
 # Returns:
 #   Nix's status, or 124 on timeout.
 run_remote_build_smoke() {
@@ -312,15 +312,18 @@ run_remote_build_smoke() {
 
   print_heading '🧪' "Remote build smoke test on $remote_store (aarch64-linux)"
 
-  build_args=(
-    build
-    --store "$remote_store"
-    --builders ""
-    --no-link
-    --option substitute false
-    --impure
-    --expr "$expr"
-  )
+  if [[ $remote_store == ssh://* ]]; then
+    # Legacy stores cannot evaluate --expr. Share one deadline between the
+    # protocol check and the guest build, passing the expression over stdin.
+    build_args=(
+      "$BASH" -ec 'nix store ping --store "$1" </dev/null; shift; exec "$@"'
+      hb "$remote_store" ssh -F "$ssh_config" "$host_alias"
+      'nix build --builders "" --no-link --option substitute false --impure --expr "$(cat)"'
+    )
+  else
+    build_args=(nix build --store "$remote_store" --builders "" --no-link
+      --option substitute false --impure --expr "$expr")
+  fi
 
   # Bound the entire Nix process group, including a stalled SSH proxy.
   if /usr/bin/perl -e '
@@ -349,7 +352,7 @@ run_remote_build_smoke() {
     alarm 0;
     exit 128 + ($status & 127) if $status & 127;
     exit $status >> 8;
-  ' "$smoke_timeout_seconds" nix "${build_args[@]}"; then
+  ' "$smoke_timeout_seconds" "${build_args[@]}" <<< "$expr"; then
     return 0
   else
     status=$?

@@ -37,10 +37,11 @@ To test the configured store directly, run:
 hb builder test
 ```
 
-It sends a fresh derivation to the configured store with other builders and
-substitution disabled. It starts the machine if needed and times out after
-60 seconds. This checks the guest directly. Normal daemon scheduling and
-copying the result back to your Mac are separate steps.
+With the default `ssh-ng` protocol, Nix builds a fresh derivation directly in
+the configured store. With legacy `ssh`, HexBox pings that store and runs the
+build on the same guest over SSH. Both paths disable other builders and
+substitution and share a 60-second limit for the entire test. Normal host
+scheduling and copying the result back to your Mac are separate steps.
 
 ## Fixing problems
 
