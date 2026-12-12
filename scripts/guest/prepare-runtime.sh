@@ -2,6 +2,9 @@
 # Prepare the build users and devices on every guest boot.
 set -eu
 
+# Read once so a concurrent bootstrap cannot mix versions and policies.
+read -r idle_enable timeout_seconds bootstrap_version < /etc/hexbox/boot-policy
+
 build_group=nixbld
 if ! getent group "$build_group" > /dev/null 2>&1; then
   if command -v groupadd > /dev/null 2>&1; then
@@ -50,6 +53,10 @@ if [ ! -e /dev/kvm ]; then
   echo "hexbox: /dev/kvm is unavailable; NixOS VM tests run under software emulation, keep maxJobs low (1-2)" >&2
 fi
 
-# Only a new boot can load the staged policy. An interrupted bootstrap must
-# leave the previous version visible to the next startup check.
-cp /etc/hexbox/bootstrap-version /nix/var/hexbox/bootstrap-version
+# Keep the image init and watchdog file contract. Publish the active marker
+# last, before the wrapper starts the saved image init.
+printf '%s\n' "$timeout_seconds" > /etc/hexbox/idle-timeout-seconds
+printf '%s\n' "$idle_enable" > /etc/hexbox/idle-enable
+tmp=$(mktemp /nix/var/hexbox/bootstrap-version.XXXXXXXX)
+printf '%s\n' "$bootstrap_version" > "$tmp"
+mv -f "$tmp" /nix/var/hexbox/bootstrap-version

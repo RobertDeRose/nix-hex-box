@@ -99,26 +99,41 @@ MaxSessions 64
 SSHCONF
 cp /nix/var/hexbox/sshd_config /etc/ssh/sshd_config
 
-printf '%s' "$watchdog_b64" | base64 -d > /nix/var/hexbox/hexbox-idle-watchdog
-cp /nix/var/hexbox/hexbox-idle-watchdog /usr/local/bin/hexbox-idle-watchdog
-chmod 0755 /nix/var/hexbox/hexbox-idle-watchdog /usr/local/bin/hexbox-idle-watchdog
+# Never truncate a program that the current init may need on the next boot.
+# Arguments:
+#   Base64 program and absolute destination.
+install_program() {
+  tmp=$(mktemp "$2.XXXXXXXX")
+  printf '%s' "$1" | base64 -d > "$tmp"
+  chmod 0755 "$tmp"
+  mv -f "$tmp" "$2"
+}
 
-printf '%s' "$runtime_prepare_b64" | base64 -d > /usr/local/bin/hexbox-prepare-runtime
-chmod 0755 /usr/local/bin/hexbox-prepare-runtime
+trap 'rm -f "${tmp:-}"' EXIT
 if [ ! -e /nix/var/hexbox/image-init ]; then
-  cp /sbin/init /nix/var/hexbox/image-init
-  chmod 0755 /nix/var/hexbox/image-init
+  tmp=$(mktemp /nix/var/hexbox/image-init.XXXXXXXX)
+  cp /sbin/init "$tmp"
+  chmod 0755 "$tmp"
+  mv -f "$tmp" /nix/var/hexbox/image-init
 fi
-printf '%s\n' \
-  '#!/bin/sh' \
-  'set -eu' \
-  '/usr/local/bin/hexbox-prepare-runtime' \
-  'exec /nix/var/hexbox/image-init "$@"' \
-  > /sbin/init
-chmod 0755 /sbin/init
 
-printf '%s\n' "$timeout_seconds" > /nix/var/hexbox/idle-timeout-seconds
-printf '%s\n' "$idle_enable" > /nix/var/hexbox/idle-enable
-cp /nix/var/hexbox/idle-timeout-seconds /etc/hexbox/idle-timeout-seconds
-cp /nix/var/hexbox/idle-enable /etc/hexbox/idle-enable
-printf '%s\n' "$bootstrap_version" > /etc/hexbox/bootstrap-version
+install_program "$watchdog_b64" /nix/var/hexbox/hexbox-idle-watchdog
+install_program "$watchdog_b64" /usr/local/bin/hexbox-idle-watchdog
+install_program "$runtime_prepare_b64" /nix/var/hexbox/prepare-runtime
+
+# Init and the watchdog must see a single policy, even after an interrupted
+# update followed by a rollback. Only boot preparation publishes active values.
+tmp=$(mktemp /etc/hexbox/boot-policy.XXXXXXXX)
+printf '%s %s %s\n' "$idle_enable" "$timeout_seconds" "$bootstrap_version" > "$tmp"
+mv -f "$tmp" /etc/hexbox/boot-policy
+
+tmp=$(mktemp /sbin/init.XXXXXXXX)
+cat > "$tmp" << 'INIT'
+#!/bin/sh
+set -eu
+/nix/var/hexbox/prepare-runtime
+exec /nix/var/hexbox/image-init "$@"
+INIT
+chmod 0755 "$tmp"
+rm -f /nix/var/hexbox/bootstrap-version
+mv -f "$tmp" /sbin/init
