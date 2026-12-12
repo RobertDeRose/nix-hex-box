@@ -12,14 +12,14 @@ HexBox gives Nix on your Mac a way to build Linux packages. It's a
 `container` tool, and tells Nix to send Linux builds there.
 
 You don't manage the machine yourself. The first time Nix needs it, it boots.
-When no builds have run for five minutes, it shuts itself down. Anything it
-built or downloaded stays in its `/nix` store for next time.
+After roughly five minutes without an SSH connection, it shuts down. An open
+shell keeps it awake. Its `/nix` store survives the next boot.
 
 ## Who it's for
 
 HexBox is a good fit if you:
 
-- manage an Apple silicon Mac with `nix-darwin`,
+- manage an Apple silicon Mac running macOS 26 or later with `nix-darwin`,
 - need to build `aarch64-linux` packages, for example NixOS systems or
   container images, and
 - would rather not run a separate Linux server or a hand-managed VM.

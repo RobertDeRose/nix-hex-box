@@ -11,7 +11,7 @@ minutes, most of it waiting for the first image download.
 
 You need:
 
-- an Apple silicon Mac,
+- an Apple silicon Mac running [macOS 26 or later](https://github.com/apple/container#requirements),
 - a `nix-darwin` configuration managed with flakes, and
 - Apple's `container` tool, installed and running (covered in step 1).
 
@@ -50,34 +50,38 @@ want a per-project version, set
 
 ## 2. Add HexBox to your flake
 
-Add the input and the module, and turn the builder on:
+Add this input to your existing `flake.nix`:
 
 ```nix
-{
-  inputs.hexbox.url = "github:RobertDeRose/nix-hex-box";
+inputs.hexbox.url = "github:RobertDeRose/nix-hex-box";
+```
 
-  outputs = inputs: {
-    darwinConfigurations.my-host = inputs.darwin.lib.darwinSystem {
-      system = "aarch64-darwin";
-      modules = [
-        inputs.hexbox.darwinModules.default
-        {
-          services.container-builder = {
-            enable = true;
-            memory = "8G";
-          };
-        }
-      ];
-    };
+Append both entries below to the `modules` list of your existing
+`darwinSystem`. Keep your own nix-darwin input name. This example assumes
+that your outputs function binds the flake inputs as `inputs`.
+
+```nix
+inputs.hexbox.darwinModules.default
+{
+  services.container-builder = {
+    enable = true;
+    memory = "8G";
+    # user = "alex";  # Required if system.primaryUser is unset.
   };
 }
 ```
+
+Use the macOS account that runs `container`. Set `user` if you haven't set
+`system.primaryUser` or the runtime belongs to another user. See the
+[example module](https://github.com/RobertDeRose/nix-hex-box/blob/main/examples/darwin-module.nix).
 
 The machine gets 4 CPUs and only 1 GB of memory unless you say otherwise.
 8 GB is a sensible starting point; see
 [Configuration](./configuration.md) for sizing advice.
 
 ## 3. Switch
+
+Replace `my-host` with the name of your configuration.
 
 ```bash
 sudo darwin-rebuild switch --flake .#my-host
@@ -101,12 +105,7 @@ hb builder test
 builder image, so give it a few minutes. When it finishes, it prints
 `Run hb builder test to verify remote builds.`
 
-`hb builder test` then builds a tiny Linux package through the builder. You
-should see a line like this:
-
-```text
-building '/nix/store/…-hexbox-builder-smoke.drv' on 'ssh-ng://builder@container-builder'...
-```
-
-That's it. From now on, any `aarch64-linux` build goes to the builder
-automatically, and the machine starts and stops on its own.
+`hb builder test` builds a fresh derivation directly on the configured remote
+store. It prints the store URI and exits successfully when the build completes.
+For ordinary builds, Nix can choose HexBox for eligible `aarch64-linux` jobs.
+Cached results, requested features and other builders can affect that choice.

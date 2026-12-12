@@ -4,9 +4,9 @@ description: The HexBox settings most people change, from memory and CPUs to the
 
 # Configuration
 
-Every setting lives under `services.container-builder`. Only `enable` is
-required; everything else has a default. This page covers the settings most
-people change. [Options](../reference/options.md) lists all of them.
+Every setting lives under `services.container-builder`. Set `enable = true`
+and either configure `system.primaryUser` or specify `user` here. This page
+covers the settings most people change. [Options](../reference/options.md) lists all of them.
 
 ## Machine size
 
@@ -18,6 +18,10 @@ services.container-builder = {
   maxJobs = 4;     # the default
 };
 ```
+
+Changes to `cpus`, `memory` and `homeMount` take effect after the machine
+stops and boots again. Let it shut down when idle, or stop it when no builds
+are running with `~/.local/state/hb/stop-container.sh`.
 
 `cpus` and `memory` size the builder machine. The 1 GB default is enough for
 small packages, but compilers and linkers run out of memory quickly, so most
@@ -40,7 +44,7 @@ On those Macs, set `maxJobs` to 1 or 2. The builder logs
 
 ## When it shuts down
 
-The builder powers off once no one has been connected to it for five minutes.
+The builder powers off after roughly five minutes without an SSH connection.
 To wait longer, or never shut down:
 
 ```nix
@@ -49,8 +53,8 @@ services.container-builder.idleShutdown.timeoutSeconds = 1800;  # 30 minutes
 services.container-builder.idleShutdown.enable = false;
 ```
 
-The builder checks every 30 seconds, so it may run up to half a minute past
-the timeout. Shutting down doesn't lose anything: the `/nix` store is kept.
+The watchdog samples established SSH connections every 30 seconds. Changing
+the policy restarts the guest on the next start request and keeps its store.
 
 ## Access to your home folder
 
@@ -80,16 +84,30 @@ services.container-builder = {
 };
 ```
 
-HexBox builds it the first time the builder starts. Your image needs `socat`,
-`base64`, `getent`, and a working `/sbin/init`, because HexBox uses them to
-set up the machine and to relay SSH into it.
+HexBox uses a separate local image tag derived from the Containerfile contents,
+context path, `imageRepository` and `nixVersion`. It reuses a matching local
+image or builds it before creating a machine. Moving an unchanged Containerfile
+keeps the same identity. After editing files that `COPY` reads from the context,
+change `nixVersion` to request a rebuild. Deleting a cached tag alone leaves
+a matching machine in place.
 
-HexBox only rebuilds the image when its tag is missing. After changing your
-Containerfile, change `nixVersion` too, or delete the old image, so the new one
-gets built.
+**Changing image identity replaces a verified machine and deletes its guest
+store.** A changed registry image behind the same tag is picked up on creation
+or explicit reset. See [the replacement rules](../architecture/runtime-model.md#its-nix-store-is-kept).
 
-Changing the image recreates the builder machine, which empties its `/nix`
-store. The next builds will download or rebuild what they need.
+### Custom image requirements
+
+Start with the [reference image and its scripts](https://github.com/RobertDeRose/nix-hex-box/tree/main/images/builder).
+Preflight checks for `base64`, `socat` and an executable `/sbin/init`.
+The guest also needs:
+
+- A shell, `getent`, standard Unix utilities and compatible user and group tools.
+- An init that runs sshd, starts the daemon and launches the installed
+  `/nix/var/hexbox/hexbox-idle-watchdog` when `/etc/hexbox/idle-enable` is true.
+  The watchdog uses `ss` from iproute2.
+- OpenSSH, sudo and a working Nix daemon at `/nix/var/nix/profiles/default/bin/nix-daemon`.
+  The SSH user needs a `nix-daemon` wrapper on its path that invokes this daemon
+  via the bootstrap's sudo rule.
 
 ## Shell completions for `hb`
 
