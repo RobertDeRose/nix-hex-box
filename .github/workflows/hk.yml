@@ -31,8 +31,16 @@ jobs:
           install: false
       - name: Install lint tools
         run: |
-          mise install hk actionlint hadolint pkl shellcheck shfmt tombi typos aqua:Mic92/nixfmt-rs
+          mise install argc hk actionlint hadolint pkl shellcheck shfmt tombi typos aqua:Mic92/nixfmt-rs
       - name: Run hk across entire repo
         run: hk check -a
-      - name: Test container machine lifecycle helpers
-        run: bash tests/container-machine-lifecycle.sh
+      - name: Evaluate the enabled nix-darwin example
+        run: nix eval --raw .#checks.aarch64-darwin.example.drvPath
+      - name: Check builder image and generated CLI
+        run: |
+          hadolint images/builder/Containerfile
+          bash scripts/build-hb.sh --check
+      - name: Test machine lifecycle and CLI
+        run: |
+          bash tests/container-machine-lifecycle.sh
+          bash tests/hb.sh

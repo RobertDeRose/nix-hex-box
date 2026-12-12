@@ -24,9 +24,30 @@
       };
 
       perSystem =
-        { pkgs, ... }:
+        { pkgs, system, ... }:
         {
           formatter = pkgs.nixfmt;
+          checks = pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
+            example =
+              let
+                host = inputs.darwin.lib.darwinSystem {
+                  inherit system;
+                  modules = [
+                    inputs.self.darwinModules.default
+                    ./examples/darwin-module.nix
+                    {
+                      system.primaryUser = "alex";
+                      system.stateVersion = 6;
+                    }
+                  ];
+                };
+                cfg = host.config;
+              in
+              assert import ./tests/builder-image.nix;
+              assert cfg.services.container-builder.user == "alex";
+              assert (builtins.head cfg.nix.buildMachines).hostName == "container-builder";
+              pkgs.writeText "hexbox-example" cfg.system.activationScripts.extraActivation.text;
+          };
         };
     };
 }

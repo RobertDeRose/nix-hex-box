@@ -45,7 +45,15 @@ however you like.
 
 ## Working on HexBox
 
-The `hb` helper's source is `scripts/hb.sh`. `assets/hb.sh` is built from it
-with `argc --argc-build`, so edit the script and rebuild, rather than editing
-the built copy. The shell completions in `assets/completions/` are written by
-hand; update them when you add or rename a command.
+Edit `scripts/hb.sh` and run `mise run hb:build`. This runs `argc --argc-build`
+and `shfmt -i 2 -s -ci -sr`. Verify with `bash scripts/build-hb.sh --check`.
+Maintain the three completions in `assets/completions/` by hand and run
+`bash tests/completions.sh` with Bash, Zsh and Fish installed.
+
+The Nix module supplies paths, options and version hashes. Lifecycle decisions
+live in `scripts/container-machine-lifecycle.sh`. The host and CLI share the
+JSON reader in `scripts/machine-status.sh`. Guest configuration lives under
+`scripts/guest/` and image startup under `images/builder/`. Run
+`bash tests/container-machine-lifecycle.sh` and `bash tests/hb.sh` with
+GNU timeout, flock and jq available. `nix flake check --no-build --all-systems`
+evaluates the enabled example without activating it.
