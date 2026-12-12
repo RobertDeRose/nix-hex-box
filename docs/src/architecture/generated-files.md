@@ -10,7 +10,8 @@ them by hand; change your configuration instead.
 
 ## Keys
 
-The first switch creates these, and later switches never overwrite them:
+The first switch creates two key pairs. Later switches keep the private keys,
+restore any missing public halves and regenerate `known_hosts`.
 
 | File | What it is |
 |---|---|
@@ -18,9 +19,9 @@ The first switch creates these, and later switches never overwrite them:
 | `ssh_host_ed25519_key`, `ssh_host_ed25519_key.pub` | The builder's own host key |
 | `known_hosts` | Lets SSH check it's talking to your builder |
 
-Deleting the keys locks your Mac out of the builder. If you need new keys,
-delete them, switch again to create new ones, and then run `hb builder reset`,
-so the machine is recreated with the new keys.
+Keep a backup of the state directory when moving it. If you lose a private
+key, restore your backup. If you choose to replace the key instead, switch
+again and run `hb builder reset`. A reset deletes the guest store.
 
 ## Scripts
 
@@ -30,7 +31,7 @@ so the machine is recreated with the new keys.
 | `start-container.sh` | Starts the builder, creating or updating it as needed |
 | `stop-container.sh` | Stops the builder |
 | `reset-container.sh` | Deletes the builder and creates a fresh one |
-| `bootstrap-machine.sh` | Sets up a new machine (used by `start-container.sh`) |
+| `bootstrap-machine.sh` | Installs or updates guest configuration during startup |
 | `proxy.sh` | The SSH `ProxyCommand` described in [How Nix reaches the builder](./networking.md) |
 | `ssh-wrapper.sh` | Runs SSH with HexBox's configuration |
 | `reconcile-host-container-internal.sh` | Creates or removes the `host.container.internal` name |
@@ -40,8 +41,9 @@ so the machine is recreated with the new keys.
 | File | What it is |
 |---|---|
 | `ssh_config`, `ssh_config_root` | SSH settings for the two builder host names |
-| `machine-generation` | Which image the current machine was built from; a mismatch makes HexBox recreate it |
-| `hexbox-readiness.log` | What `hb builder repair` and `hb builder reset` saw while waiting for SSH |
+| `machine-generation` | Image identity and machine name. Keep this record with the machine it describes |
+| `lifecycle.lock` | Serializes startup and reset. The OS releases the lock on exit |
+| `hexbox-readiness.log` | Start and outcome of each SSH wait. Each switch clears this log |
 | `builder-image/Containerfile` | A copy of your Containerfile, if you set `imageContainerfile` |
 
 ## Elsewhere

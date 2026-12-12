@@ -19,12 +19,14 @@ The default image is pulled from this repository's GitHub Container Registry
 package as
 `ghcr.io/robertderose/nix-hex-box/hexbox-builder:latest`.
 
-Scheduled builds refresh `latest` for Alpine package updates. Image-definition
-changes on `main` also publish the versioned tag
-`alpine-3.22-lix-2.95.2-2`.
+Publication requires the commit referenced by the Lix tag to be at least
+seven days old. Scheduled runs update only `latest`. Eligible image-definition
+pushes and manual runs also publish `builderImage.releaseTag` from
+`modules/runtime-versions.nix`.
 
-Users can set `services.container-builder.imageContainerfile` to build a local
-custom image instead.
+Custom images use `localhost/hexbox-builder:<generation>`. The generation
+includes the repository, version, Containerfile content hash and context path.
+Context file changes require a version bump.
 
 ## Runtime Model
 
@@ -36,8 +38,12 @@ custom image instead.
   probe and retries stale machine state after stopping it.
 - The guest `/nix` store lives in the machine's persistent storage and survives
   stop/start cycles.
-- `hb builder reset` removes and recreates the machine, which deletes guest-local
-  store contents.
+- A single lock serializes startup and reset. Only a recorded image change
+  for the same machine or explicit reset permits replacement. The replacement
+  image must be available before removal. Both operations delete guest-local
+  store contents. An unverifiable record stops ordinary startup.
+- Guest setup changes restart the same disk after bootstrap to reload init
+  and the watchdog. Matching legacy records migrate without replacement.
 - SSH access uses `ProxyCommand ~/.local/state/hb/proxy.sh`.
 - The proxy uses `container machine run --root -i ... socat STDIO TCP:127.0.0.1:<containerPort>`,
   so it starts the machine on demand, closes cleanly when SSH finishes, and does
@@ -54,7 +60,10 @@ custom image instead.
   timeout, it signals the guest's init (PID 1), which powers the machine off.
 - The SSH proxy waits up to 30 seconds for guest `sshd` to accept connections.
   The full SSH-login readiness check, bounded by `readiness.timeoutSeconds`,
-  runs only in `hb builder repair` and `hb builder reset`.
+  runs up to three times during repair and once during reset. Machine starts
+  and inter-check delays have separate budgets.
+- `hb builder test` targets the configured remote store directly. It bypasses
+  local builder scheduling, disables substitution and generates a fresh derivation.
 
 ## Helper Commands
 

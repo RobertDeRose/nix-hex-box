@@ -12,7 +12,7 @@ people change, and why, see [Configuration](../getting-started/configuration.md)
 | Option | Default | What it does |
 |---|---|---|
 | `enable` | `false` | Turns the builder on. |
-| `user` | your `nix-darwin` primary user | The macOS user who owns the `container` runtime and the builder. |
+| `user` | your `nix-darwin` primary user | The macOS runtime owner. Set this explicitly if `system.primaryUser` is unset. |
 | `containerBinary` | `"container"` | The `container` command to run. A bare name is looked up on your `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin`, and your mise shims; a full path is used as-is. |
 | `cli.completions.enable` | `false` | Installs bash, zsh, and fish completions for `hb`. |
 
@@ -33,11 +33,12 @@ people change, and why, see [Configuration](../getting-started/configuration.md)
 |---|---|---|
 | `imageRepository` | `"ghcr.io/robertderose/nix-hex-box/hexbox-builder"` | Where the builder image comes from. |
 | `nixVersion` | `"latest"` | The image tag. Despite the name, it's the tag of the builder image, not a Nix version. Change it to pin an image, or to rebuild a custom one. |
-| `imageContainerfile` | `null` | A Containerfile to build your own image from. The image must include `socat`, `base64`, `getent`, and a working `/sbin/init`. |
+| `imageContainerfile` | `null` | A Containerfile to build your own image from. See [custom image requirements](../getting-started/configuration.md#custom-image-requirements). |
 | `imageBuildContext` | `null` | An absolute path to a folder your Containerfile can copy files from. Without it, the build has an empty context. |
 
-Changing any of these replaces the builder machine, which empties its `/nix`
-store.
+A changed repository, version, Containerfile content or context path replaces
+a verified machine and empties its `/nix` store. Bump `nixVersion` when files
+inside an external context change.
 
 ## How Nix uses the builder
 
@@ -60,14 +61,14 @@ These end up in `nix.buildMachines`.
 | `sshUser` | `"builder"` | The user Nix logs in as inside the builder. |
 | `containerPort` | `22` | The SSH port inside the builder. |
 | `exposeHostContainerInternal` | `true` | Lets Apple containers reach your Mac at `host.container.internal`. |
-| `readiness.timeoutSeconds` | `60` | How long each SSH readiness check waits for a login to succeed. `hb builder reset` runs one check; `hb builder repair` retries up to three times. |
+| `readiness.timeoutSeconds` | `60` | How long each SSH readiness check waits for a login to succeed. Reset runs one check. Repair runs up to three checks total. Start calls and delays between checks are separate. |
 | `readiness.intervalSeconds` | `1` | How often they try. |
 
 ## Files
 
 | Option | Default | What it does |
 |---|---|---|
-| `workingDirectory` | `"~/.local/state/hb"` | Where HexBox keeps its keys, scripts, and logs. See [Files HexBox manages](../architecture/generated-files.md). |
+| `workingDirectory` | `/Users/<owner>/.local/state/hb` | Where HexBox keeps its keys, scripts, and logs. See [Files HexBox manages](../architecture/generated-files.md). |
 
 ## Removed options
 

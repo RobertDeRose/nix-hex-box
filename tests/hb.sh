@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# Exercise the shipped CLI without accessing a live machine or Nix daemon.
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+
+export PATH="$tmp:$PATH" LOG="$tmp/commands"
+export HB_HOST_ALIAS=alternate HB_SSH_CONFIG="$tmp/ssh_config" HB_CONTAINER_NAME=custom
+export HB_CONTAINER_BIN="$tmp/container" HB_CONTAINER_TIMEOUT=timeout HB_MACHINE_STATUS="$tmp/status"
+export HB_REMOTE_STORE=ssh-ng://alternate HB_EXPOSE_HOST_CONTAINER_INTERNAL=false
+export HB_START_SCRIPT=/usr/bin/true HB_RESET_SCRIPT=/usr/bin/false HB_READINESS_SCRIPT=/usr/bin/true
+export HB_RECONCILE_HOST_CONTAINER_INTERNAL=/usr/bin/false HB_READINESS_LOG="$tmp/readiness"
+cat > "$tmp/status" << 'EOF'
+#!/bin/sh
+echo status >> "$LOG"
+if [ "$STATE" = unknown ]; then exit 1; fi
+echo "$STATE"
+EOF
+cat > "$tmp/container" << 'EOF'
+#!/bin/sh
+echo "$*" >> "$LOG"
+case "$*" in
+  *host.container.internal*) exit 1 ;;
+  *google.com*) exit "${BLOCK_GOOGLE:-0}" ;;
+esac
+EOF
+cat > "$tmp/nix" << 'EOF'
+#!/bin/sh
+echo "nix $*" >> "$LOG"
+case "$1" in
+  build)
+    [ "$2" = --store ] && [ "$3" = ssh-ng://alternate ] &&
+      [ "$4" = --builders ] && [ -z "$5" ] || exit 11
+    exit "${BUILD_RESULT:-0}" ;;
+  store) exit "${PING_RESULT:-0}" ;;
+  *) exit 2 ;;
+esac
+EOF
+chmod +x "$tmp/status" "$tmp/container" "$tmp/nix"
+hb() { bash assets/hb.sh "$@"; }
+
+export STATE=stopped
+hb builder > "$tmp/output"
+grep -q stopped "$tmp/output"
+[ "$(grep -c '^status$' "$LOG")" -eq 1 ]
+STATE=unknown hb builder status > "$tmp/output"
+grep -q unknown "$tmp/output"
+hb builder logs boot -f -n 5
+grep -Fxq 'machine logs --boot -n 5 --follow custom' "$LOG"
+hb builder logs boot
+grep -Fxq 'machine logs --boot -n 100 custom' "$LOG"
+
+hb doctor > "$tmp/output"
+grep -q 'Host check skipped' "$tmp/output"
+if hb doctor host > "$tmp/output" 2>&1; then exit 1; fi
+grep -q 'exposure is disabled' "$tmp/output"
+if grep -q host.container.internal "$LOG"; then exit 1; fi
+
+export STATE=running BLOCK_GOOGLE=1
+hb builder repair > "$tmp/output"
+grep -q 'cannot reach google.com' "$tmp/output"
+grep -q 'Host can reach remote store' "$tmp/output"
+if PING_RESULT=1 hb builder repair > "$tmp/output"; then exit 1; fi
+grep -q 'Host cannot reach remote store' "$tmp/output"
+
+export NIX_CONFIG='builders = ssh-ng://other aarch64-linux'
+hb builder test
+if BUILD_RESULT=7 hb builder test; then exit 1; else [ "$?" -eq 7 ]; fi
+[ "$(grep 'nonce = ' "$LOG" | sort -u | wc -l)" -eq 2 ]
+# A check budget includes both a long interval and a stuck child process.
+for probe in "false" "sleep 8"; do
+  start=$SECONDS
+  if timeout -k 1 1 bash scripts/wait-for.sh 8 bash -c "$probe"; then
+    exit 1
+  else
+    [ "$?" -eq 124 ]
+  fi
+  [ $((SECONDS - start)) -lt 6 ]
+done
+echo 'hb CLI tests passed'

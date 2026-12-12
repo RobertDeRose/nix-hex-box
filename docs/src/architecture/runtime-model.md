@@ -28,17 +28,28 @@ On every boot, the machine also creates the `nixbld` build users and makes
 
 ## Its `/nix` store is kept
 
-Everything the builder builds or downloads stays in its `/nix` store. Stopping
-and starting the machine keeps it. Two things delete it, because both replace
-the machine:
+Stopping and booting preserve the disk. Two operations replace it and delete
+the guest's store. Outputs already copied back to your Mac are unaffected.
 
-- running `hb builder reset`, and
-- changing the image, for example a new `nixVersion` or a different
-  Containerfile. HexBox notices the change on the next start and recreates the
-  machine.
+- `hb builder reset` explicitly authorizes replacement of the configured machine.
+- A change of [image identity](../getting-started/configuration.md#using-your-own-builder-image)
+  triggers replacement of a verified machine on the next start request. An
+  SSH connection can trigger that request, including a status probe of a running guest.
 
-Changing other settings, such as the idle timeout, updates the machine in
-place and keeps the store.
+Startup and reset share a lock. HexBox pulls or builds the replacement before
+removing the existing machine. A failed pull or build leaves the disk intact.
+After successful setup it records the image identity and machine name together.
+
+If an existing machine has a missing, unreadable or unrelated record, startup
+stops. Restore the matching `machine-generation` file or return to the original
+`workingDirectory`. An old unnamed record is upgraded in place only if the image
+hash matches. An older custom image can require an explicit reset because
+the new identity uses file contents. Confirm the name and save anything you
+need before resetting.
+
+Changing the SSH user, port, idle settings or guest setup scripts updates the
+machine in place. Bootstrap starts the guest, so HexBox stops it again and
+boots with the new settings. The store survives.
 
 ## Starting and stopping
 

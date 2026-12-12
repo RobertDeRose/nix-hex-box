@@ -55,14 +55,15 @@ hb builder logs readiness
 
 Look for an image that failed to build or download, a machine that didn't
 finish booting, or SSH that never started. If you use a custom image, check
-that it includes `socat`, `base64`, `getent`, and `/sbin/init`.
+the [custom image requirements](../getting-started/configuration.md#custom-image-requirements).
 
 ## Apple's `container` service is stuck
 
-Apple's `container` is a separate service, and it occasionally gets into a bad
-state that HexBox can't prevent. `hb doctor runtime` restarts it, and
-`hb builder repair` does the same before anything else. If neither helps, try
-`container system stop` and `container system start` yourself.
+`hb doctor runtime` and `hb builder repair` check service status. If it
+fails, they request `container system start --enable-kernel-install`. A healthy
+status skips that request. If the service is still stuck, stop it and start
+it again when other workloads can be interrupted. Machine recovery may also
+restart the service when inspection or removal fails.
 
 ## Downloads from cache.nixos.org fail
 
@@ -73,15 +74,16 @@ it needs working DNS and internet access. Run:
 hb doctor dns
 ```
 
-It checks whether the builder can reach common websites, and restarts Apple's
-`container` service if not. If it still fails, check your Mac's own network,
-VPN, or proxy settings.
+It checks TCP port 443 on Google, GitHub and the Nix cache. If any check fails
+it requests a runtime start and retries once. Check the individual results and
+your Mac's network, VPN or proxy settings.
 
 ## Builds fail because `pasta` can't open `/dev/net/tun`
 
 Sandboxed builds use `pasta` for networking, which needs `/dev/net/tun`. The
-builder sets that up each time it boots. Run `hb builder repair` to restart
-it, then check from inside:
+builder attempts setup on boot. Repair can reuse a running guest. When no
+jobs are running, stop it with `~/.local/state/hb/stop-container.sh`, then
+run `hb builder repair` and check from inside:
 
 ```bash
 hb builder ssh getent group nixbld
@@ -93,6 +95,13 @@ hb builder ssh stat -c '%a %U:%G' /dev/net/tun
 On M1 and M2 Macs, VM tests run in slow software emulation, and several at
 once overload the builder. Set `maxJobs` to 1 or 2; see
 [Configuration](../getting-started/configuration.md#on-m1-and-m2-macs-keep-maxjobs-low).
+
+## Startup cannot verify the machine
+
+Check `containerName` and `workingDirectory`. Restore the original state directory
+or its matching `machine-generation` file from backup. If a different machine
+already owns the name, choose a new name and a separate directory. Reset only
+when you intend to erase the named machine's store.
 
 ## Everything the builder had built is gone
 

@@ -20,7 +20,8 @@ The script:
 
 1. Starts the builder machine if it isn't running, and recovers Apple's
    `container` services first if they aren't healthy.
-2. Waits up to 30 seconds for the machine's SSH server to accept connections.
+2. After startup, gives the SSH server 30 seconds to accept connections,
+   including retries and pauses. A caller can impose a shorter deadline.
 3. Runs `container machine run … socat`, which connects SSH straight to the
    SSH server inside the machine.
 

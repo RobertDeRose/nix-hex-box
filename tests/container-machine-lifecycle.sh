@@ -1,135 +1,235 @@
 #!/usr/bin/env bash
-# shellcheck shell=bash disable=SC1091,SC2034
+# Exercise the full lifecycle against a persistent, file-backed fake machine.
 set -euo pipefail
 
-script_dir=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-tmp_dir=$(mktemp -d)
-trap 'rm -rf "$tmp_dir"' EXIT
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+export workdir="$tmp/state" container_bin="$tmp/container" machine_status="$tmp/status"
+export machine_name=nix-builder machine_action=start image_tag=example/builder:latest
+export image_context="$tmp" image_containerfile="" bootstrap_machine="$tmp/bootstrap"
+export machine_create_cpus=4 machine_create_memory=8G machine_create_home_mount=none
+export machine_boot_retry_delay_seconds=0 bootstrap_version=enabled-300
+export machine_generation
+machine_generation=$(printf '%064d' 1)
+export timeout_bin=timeout jq_bin=jq flock_bin=flock
+export fixture="$tmp" status_source="$root/scripts/machine-status.sh"
+log="$tmp/log"
+record="$workdir/machine-generation"
 
-fake_timeout="$tmp_dir/timeout"
-fake_container="$tmp_dir/container"
-state_file="$tmp_dir/state"
-log_file="$tmp_dir/container.log"
-
-cat > "$fake_timeout" << 'EOF'
-#!/bin/sh
-shift
-exec "$@"
+cat > "$machine_status" << 'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+# shellcheck disable=SC1090
+source "$status_source"
 EOF
-chmod 0755 "$fake_timeout"
-
-cat > "$fake_container" << 'EOF'
+cat > "$bootstrap_machine" << 'EOF'
 #!/bin/sh
 set -eu
-
-state_file=${STATE_FILE:?}
-log_file=${LOG_FILE:?}
-printf '%s\n' "$*" >> "$log_file"
-
-if [ "$1" = machine ] && [ "$2" = inspect ]; then
-  state=$(cat "$state_file")
-  case "$state" in
-    missing) printf '%s\n' 'container machine not found' >&2; exit 1 ;;
-    stopped) printf '[{"status":"stopped"}]\n' ;;
-    running) printf '[{"status":"running"}]\n' ;;
-    running-dead) printf '[{"status":"running"}]\n' ;;
-    *) printf 'unknown state: %s\n' "$state" >&2; exit 2 ;;
-  esac
-  exit 0
-fi
-
-if [ "$1" = machine ] && [ "$2" = create ]; then
-  case " $* " in
-    *' --no-boot '*) printf '%s\n' 'machine create must use its normal boot path' >&2; exit 3 ;;
-  esac
-  printf '%s\n' running > "$state_file"
-  exit 0
-fi
-
-if [ "$1" = machine ] && [ "$2" = run ]; then
-  state=$(cat "$state_file")
-  case "$state" in
-    running-dead)
-      exit 1
-      ;;
-    stopped)
-      printf '%s\n' running > "$state_file"
-      exit 0
-      ;;
-    running)
-      exit 0
-      ;;
-    *)
-      printf 'cannot run from state: %s\n' "$state" >&2
-      exit 1
-      ;;
-  esac
-fi
-
-if [ "$1" = machine ] && [ "$2" = stop ]; then
-  printf '%s\n' stopped > "$state_file"
-  exit 0
-fi
-
-printf 'unexpected fake container command: %s\n' "$*" >&2
-exit 4
+# The bootstrap preflight boots the guest using its previous settings.
+"$container_bin" machine run --root -i -n "$machine_name" preflight
+echo bootstrap >> "$fixture/log"
+echo "$bootstrap_version" > "$fixture/version"
+[ ! -f "$fixture/interrupt" ]
 EOF
-chmod 0755 "$fake_container"
+cat > "$container_bin" << 'EOF'
+#!/bin/sh
+set -eu
+cd "$fixture"
+echo "$*" >> log
+case "$1 $2" in
+  "system status" | "system stop" | "machine set") ;;
+  "system start") [ ! -f restart-failure ] ;;
+  "image pull") [ ! -f pull-failure ] ;;
+  "image inspect") [ "$3" = example/builder:latest ] || [ -f cached ] ;;
+  "build --pull") [ ! -f build-failure ] ;;
+  "machine inspect")
+    case "$(cat machine)" in
+      missing) echo "Error: notFound: container machine with ID $3 not found" >&2; exit 1 ;;
+      unavailable) echo "service not found" >&2; exit 1 ;;
+      unknown) echo 'bad JSON' ;;
+      ambiguous) printf '%s\n' '{"status":"running"}' '{"status":"stopped"}' ;;
+      timeout) exit 124 ;;
+      starting) echo '{"status":"starting"}' ;;
+      *) printf '[{"id":"nix-builder","status":"%s"}]\n' "$(cat machine)" ;;
+    esac ;;
+  "machine create")
+    [ "$(cat machine)" = missing ] || exit 2
+    if [ -f hold ]; then
+      touch creating
+      while [ -f hold ]; do sleep 0.05; done
+    fi
+    echo running > machine
+    echo initial > version
+    if [ -f late-success ]; then exit 1; fi ;;
+  "machine stop")
+    echo stopped > machine
+    rm -f stale ;;
+  "machine rm")
+    if [ -f busy ]; then rm busy; exit 1; fi
+    if [ -f cannot-remove ]; then exit 2; fi
+    echo missing > machine
+    if [ -f late-remove ]; then exit 9; fi ;;
+  "machine run")
+    [ ! -f stale ] || exit 1
+    if [ "$(cat machine)" = stopped ]; then
+      echo running > machine
+      cp version live
+    fi
+    case "$*" in
+      *bootstrap-version) cat live ;;
+      *true | *preflight) ;;
+      *) exit 3 ;;
+    esac ;;
+  *) echo "Unexpected fake command: $*" >&2; exit 4 ;;
+esac
+EOF
+chmod +x "$machine_status" "$bootstrap_machine" "$container_bin"
 
-export STATE_FILE="$state_file"
-export LOG_FILE="$log_file"
-container_bin="$fake_container"
-timeout_bin="$fake_timeout"
-machine_name=nix-builder
-image_tag=example/builder:latest
-machine_create_cpus=4
-machine_create_memory=8G
-machine_create_home_mount=none
-machine_create_timeout_seconds=300
-machine_inspect_timeout_seconds=15
-machine_run_timeout_seconds=60
-machine_stop_timeout_seconds=30
-machine_status_attempts=3
-machine_status_interval_seconds=0
-machine_boot_attempts=3
-machine_boot_retry_delay_seconds=0
-
-# shellcheck source=../scripts/container-machine-lifecycle.sh
-source "$script_dir/scripts/container-machine-lifecycle.sh"
-
-assert_log_contains() {
-  local expected=$1
-  grep -F -- "$expected" "$log_file" > /dev/null
+# A fresh shell keeps errexit active even when asserting failures.
+lifecycle() {
+  bash -euo pipefail "$root/scripts/container-machine-lifecycle.sh"
 }
 
-assert_log_not_contains() {
-  local unexpected=$1
-  if grep -F -- "$unexpected" "$log_file" > /dev/null; then
-    printf 'unexpected command in fake container log: %s\n' "$unexpected" >&2
-    return 1
+expect_failure() {
+  if lifecycle > "$tmp/error" 2>&1; then
+    cat "$log" >&2
+    echo 'Expected the lifecycle to fail' >&2
+    exit 1
   fi
 }
 
-: > "$log_file"
-printf '%s\n' missing > "$state_file"
-machine_state_known
-create_machine
-assert_log_contains 'machine create example/builder:latest --name nix-builder'
-assert_log_not_contains '--no-boot'
+reject_command() {
+  if grep -F -- "$1" "$log"; then
+    echo "Unexpected command matching $1" >&2
+    exit 1
+  fi
+}
 
-: > "$log_file"
-printf '%s\n' stopped > "$state_file"
-boot_machine
-assert_log_contains 'machine run --root -i -n nix-builder true'
-assert_log_not_contains '/sbin/init'
-[ "$(cat "$state_file")" = running ]
+echo missing > "$tmp/machine"
+lifecycle
+grep -Fxq 'machine create example/builder:latest --name nix-builder --cpus 4 --memory 8G --home-mount none' "$log"
+[ "$(cat "$record")" = "$machine_generation $machine_name" ]
+[ "$(cat "$tmp/live")" = "$bootstrap_version" ]
 
-: > "$log_file"
-printf '%s\n' running-dead > "$state_file"
-boot_machine
-[ "$(cat "$state_file")" = running ]
-assert_log_contains 'machine stop nix-builder'
-[ "$(grep -c '^machine run --root -i -n nix-builder true$' "$log_file")" -eq 2 ]
-[ "$(grep -c '^machine stop nix-builder$' "$log_file")" -eq 1 ]
+# Existing disks survive interrupted metadata, malformed inspections and renames.
+: > "$log"
+mv "$record" "$tmp/saved"
+expect_failure
+mkdir "$record"
+expect_failure
+rmdir "$record"
+echo malformed > "$record"
+expect_failure
+printf '%064d\n' 2 > "$record"
+expect_failure
+mv "$tmp/saved" "$record"
+machine_name=renamed expect_failure
+for state in timeout unknown ambiguous starting unavailable; do
+  echo "$state" > "$tmp/machine"
+  expect_failure
+done
+reject_command 'machine rm'
+reject_command 'machine create'
+reject_command 'machine stop'
 
-printf '%s\n' 'container machine lifecycle tests passed'
+# A matching legacy hash migrates without a reset. A wedged guest needs a stop.
+echo running > "$tmp/machine"
+echo "$machine_generation" > "$record"
+touch "$tmp/stale"
+: > "$log"
+lifecycle
+[ "$(cat "$record")" = "$machine_generation $machine_name" ]
+[ "$(grep -c '^machine run --root -i -n nix-builder true$' "$log")" -eq 2 ]
+[ "$(grep -c '^machine stop ' "$log")" -eq 1 ]
+reject_command 'machine rm'
+reject_command '/sbin/init'
+
+for policy in disabled enabled-300 enabled-600; do
+  : > "$log"
+  bootstrap_version="$policy" lifecycle
+  [ "$(cat "$tmp/live")" = "$policy" ]
+  [ "$(grep -c '^machine stop ' "$log")" -eq 2 ]
+  reject_command 'machine rm'
+done
+
+# A staged policy must not hide a failure between bootstrap and restart.
+touch "$tmp/interrupt"
+expect_failure
+[ "$(cat "$tmp/live")" = enabled-600 ]
+rm "$tmp/interrupt"
+lifecycle
+[ "$(cat "$tmp/live")" = "$bootstrap_version" ]
+
+# Neither a failed pull nor a failed custom build can tear down a working disk.
+machine_generation=$(printf '%064d' 2)
+: > "$log"
+touch "$tmp/pull-failure" "$tmp/build-failure"
+expect_failure
+image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe expect_failure
+reject_command 'machine rm'
+reject_command 'machine stop'
+rm "$tmp/pull-failure" "$tmp/build-failure"
+: > "$log"
+image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe lifecycle
+grep -Fq "build --pull --progress plain -f recipe -t localhost/hexbox-builder:$machine_generation" "$log"
+grep -Fq "machine create localhost/hexbox-builder:$machine_generation" "$log"
+touch "$tmp/cached"
+: > "$log"
+machine_action=reset image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe lifecycle
+grep -Fq "machine create localhost/hexbox-builder:$machine_generation" "$log"
+reject_command 'build --pull'
+reject_command 'image pull'
+rm "$tmp/cached"
+
+# Both paths tolerate a late removal, but must propagate genuine failures.
+for machine_action in start reset; do
+  : > "$log"
+  printf '%064d %s\n' 3 "$machine_name" > "$record"
+  touch "$tmp/busy" "$tmp/late-remove"
+  lifecycle
+  [ "$(grep -c '^machine rm ' "$log")" -eq 2 ]
+  [ "$(cat "$tmp/machine")" = running ]
+  rm "$tmp/late-remove"
+done
+touch "$tmp/cannot-remove" "$tmp/restart-failure"
+: > "$log"
+expect_failure
+[ "$(grep -c '^machine rm ' "$log")" -eq 1 ]
+rm "$tmp/restart-failure"
+: > "$log"
+expect_failure
+[ "$(grep -c '^machine rm ' "$log")" -eq 2 ]
+reject_command 'machine create'
+rm "$tmp/cannot-remove"
+rm "$record"
+touch "$tmp/late-success"
+lifecycle
+rm "$tmp/late-success"
+
+# A delayed first creation must hold the lock across the entire transition.
+for other in start reset; do
+  : > "$log"
+  echo missing > "$tmp/machine"
+  touch "$tmp/hold"
+  machine_action=start lifecycle &
+  first=$!
+  for ((i = 0; i < 100; i++)); do
+    if [ -f "$tmp/creating" ]; then break; fi
+    sleep 0.05
+  done
+  [ -f "$tmp/creating" ]
+  machine_action="$other" lifecycle &
+  second=$!
+  sleep 0.2
+  [ "$(grep -c '^machine inspect ' "$log")" -eq 1 ]
+  rm "$tmp/hold" "$tmp/creating"
+  wait "$first"
+  wait "$second"
+  if [ "$other" = start ]; then
+    [ "$(grep -c '^machine create ' "$log")" -eq 1 ]
+  else
+    [ "$(grep -c '^machine create ' "$log")" -eq 2 ]
+  fi
+done
+echo 'container machine lifecycle tests passed'

@@ -1,151 +1,231 @@
 # shellcheck shell=bash disable=SC2154
-# Lifecycle helpers embedded in the generated HexBox machine start script.
+# Reconcile one machine under an exclusive lock. The Nix wrapper supplies paths,
+# image identity and machine settings. Run with errexit and pipefail enabled.
 
-machine_status() {
-  "$timeout_bin" "$machine_inspect_timeout_seconds" "$container_bin" machine inspect "$machine_name" 2> /dev/null |
-    /usr/bin/awk -F'"' '/"status"/ { print $4; exit }'
-}
-
-machine_exists() {
-  "$timeout_bin" "$machine_inspect_timeout_seconds" "$container_bin" machine inspect "$machine_name" > /dev/null 2>&1
-}
-
-machine_absent() {
-  local inspect_output
-  local inspect_status
-
-  set +e
-  inspect_output=$(
-    "$timeout_bin" "$machine_inspect_timeout_seconds" "$container_bin" machine inspect "$machine_name" 2>&1
-  )
-  inspect_status=$?
-  set -e
-  if [ "$inspect_status" -eq 0 ]; then
-    return 1
-  fi
-  case "$inspect_output" in
-    *"not found"* | *"No such"* | *"does not exist"*) return 0 ;;
-    *) return 1 ;;
-  esac
-}
-
-machine_state_known() {
-  machine_exists || machine_absent
-}
-
-stop_machine() {
-  local attempts=$machine_status_attempts
-  local current_status
-
-  current_status=$(machine_status || true)
-  if [ "$current_status" != stopped ]; then
-    "$timeout_bin" "$machine_stop_timeout_seconds" "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
-  fi
-
-  while [ "$attempts" -gt 0 ]; do
-    current_status=$(machine_status || true)
-    if [ "$current_status" = stopped ]; then
-      return 0
-    fi
-    attempts=$((attempts - 1))
-    /bin/sleep "$machine_status_interval_seconds"
-  done
-  echo "hexbox: builder machine $machine_name did not stop" >&2
-  "$timeout_bin" "$machine_inspect_timeout_seconds" "$container_bin" machine inspect "$machine_name" >&2 || true
-  exit 1
-}
-
-machine_run_probe() {
-  if boot_output=$(
-    "$timeout_bin" "$machine_run_timeout_seconds" "$container_bin" machine run \
-      --root -i -n "$machine_name" true < /dev/null 2>&1
-  ); then
-    return 0
-  fi
-  return 1
-}
-
-try_boot_machine() {
-  local attempts=$machine_boot_attempts
-
-  while [ "$attempts" -gt 0 ]; do
-    if machine_run_probe; then
-      return 0
-    fi
-    attempts=$((attempts - 1))
-    if [ "$attempts" -gt 0 ]; then
-      stop_machine
-      /bin/sleep "$machine_boot_retry_delay_seconds"
-    fi
-  done
-  return 1
-}
-
-boot_machine() {
-  if try_boot_machine; then
-    return 0
-  fi
-  echo "hexbox: failed to boot builder machine $machine_name" >&2
-  echo "hexbox: container machine run output:" >&2
-  printf '%s\n' "$boot_output" >&2
-  exit 1
-}
-
-create_machine() {
-  "$timeout_bin" "$machine_create_timeout_seconds" "$container_bin" machine create "$image_tag" \
-    --name "$machine_name" \
-    --cpus "$machine_create_cpus" \
-    --memory "$machine_create_memory" \
-    --home-mount "$machine_create_home_mount"
-}
-
-start_container_system() {
-  "$timeout_bin" "$machine_system_timeout_seconds" "$container_bin" system start
-}
-
-start_container_system_with_kernel_install() {
-  "$timeout_bin" "$machine_system_timeout_seconds" "$container_bin" system start --enable-kernel-install
-}
-
+# Restart the owner's runtime after a failed inspection or transition.
+# Globals:
+#   timeout_bin, container_bin
+# Returns:
+#   The exit status of system start.
 restart_container_system() {
-  "$timeout_bin" "$machine_system_timeout_seconds" "$container_bin" system stop > /dev/null 2>&1 || true
-  start_container_system
+  "$timeout_bin" 60 "$container_bin" system stop > /dev/null 2>&1 || true
+  "$timeout_bin" 60 "$container_bin" system start > /dev/null
 }
 
+# Wait for a confirmed stop before changing guest state.
+# Globals:
+#   machine_status, timeout_bin, container_bin, machine_name
+# Returns:
+#   1 if the machine never reports stopped.
+stop_machine() {
+  local attempt
+  if [ "$("$machine_status")" = stopped ]; then
+    return 0
+  fi
+  "$timeout_bin" 30 "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
+  for ((attempt = 0; attempt < 30; attempt++)); do
+    if [ "$("$machine_status")" = stopped ]; then
+      return 0
+    fi
+    sleep 1
+  done
+  echo "hexbox: $machine_name did not stop" >&2
+  return 1
+}
+
+# Probe guest liveness, booting it if needed. A stale running state can
+# recover after a stop, even when the previous run timed out.
+# Globals:
+#   timeout_bin, container_bin, machine_name, machine_boot_retry_delay_seconds
+# Returns:
+#   1 if a stop fails or all three probes fail.
+boot_machine() {
+  local attempt output
+  for ((attempt = 1; attempt <= 3; attempt++)); do
+    if output=$("$timeout_bin" 60 "$container_bin" machine run --root -i -n "$machine_name" true < /dev/null 2>&1); then
+      return 0
+    fi
+    if [ "$attempt" -lt 3 ]; then
+      stop_machine || return 1
+      sleep "${machine_boot_retry_delay_seconds:-2}"
+    fi
+  done
+  printf 'hexbox: failed to boot %s\n%s\n' "$machine_name" "$output" >&2
+  return 1
+}
+
+# Retry removal once. A timed-out request may have completed in the meantime.
+# Globals:
+#   timeout_bin, container_bin, machine_name, machine_status
+# Returns:
+#   0 only after a successful removal or confirmed absence.
 remove_machine() {
-  "$timeout_bin" "$machine_stop_timeout_seconds" "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
-  set +e
-  rm_output=$(
-    "$timeout_bin" "$machine_remove_timeout_seconds" "$container_bin" machine rm "$machine_name" 2>&1
-  )
-  rm_status=$?
-  set -e
-  if [ "$rm_status" -ne 0 ] && machine_absent; then
-    rm_status=0
-  fi
-  if [ "$rm_status" -ne 0 ]; then
-    echo "hexbox: container machine rm did not complete; restarting Apple container services and retrying" >&2
-    set +e
-    restart_output=$(restart_container_system 2>&1)
-    restart_status=$?
-    set -e
-    if [ "$restart_status" -eq 0 ]; then
-      rm_output=$(
-        "$timeout_bin" "$machine_remove_timeout_seconds" "$container_bin" machine rm "$machine_name" 2>&1
-      )
-      rm_status=$?
-    else
-      rm_output="$rm_output
-hexbox: Apple container service restart output:
-$restart_output"
+  local attempt output state
+  "$timeout_bin" 30 "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
+  for attempt in 1 2; do
+    if output=$("$timeout_bin" 60 "$container_bin" machine rm "$machine_name" 2>&1); then
+      return 0
     fi
-    if [ "$rm_status" -ne 0 ] && machine_absent; then
-      rm_status=0
+    if state=$("$machine_status") && [ "$state" = missing ]; then
+      return 0
     fi
-  fi
-  if [ "$rm_status" -ne 0 ]; then
-    echo "hexbox: failed to remove builder machine $machine_name" >&2
-    printf '%s\n' "$rm_output" >&2
-    exit 1
+    printf 'hexbox: failed to remove %s\n%s\n' "$machine_name" "$output" >&2
+    if [ "$attempt" = 1 ]; then
+      restart_container_system || return 1
+      state=$("$machine_status") || return 1
+      if [ "$state" = missing ]; then
+        return 0
+      fi
+    fi
+  done
+  return 1
+}
+
+# Resolve a replacement before touching the existing guest or its store.
+# Globals:
+#   container_bin, image_tag, image_containerfile, image_context
+# Returns:
+#   The status of the pull or local build, or 0 for a cached recipe.
+prepare_image() {
+  if [ -z "$image_containerfile" ]; then
+    "$container_bin" image pull "$image_tag"
+  elif ! "$container_bin" image inspect "$image_tag" > /dev/null 2>&1; then
+    "$container_bin" build --pull --progress plain -f "$image_containerfile" -t "$image_tag" "$image_context"
   fi
 }
+
+# Use normal creation for Apple's first-boot user setup. Recover a late
+# success by probing the guest. Never delete an unexpected partial machine.
+# Globals:
+#   timeout_bin, container_bin, image_tag, machine_name, machine_status,
+#   machine_create_cpus, machine_create_memory, machine_create_home_mount
+# Returns:
+#   1 if the runtime cannot recover or creation does not converge.
+create_machine() {
+  local attempt output state
+  for attempt in 1 2; do
+    if output=$("$timeout_bin" 300 "$container_bin" machine create "$image_tag" \
+      --name "$machine_name" --cpus "$machine_create_cpus" --memory "$machine_create_memory" \
+      --home-mount "$machine_create_home_mount" 2>&1); then
+      return 0
+    fi
+    printf 'hexbox: machine create failed for %s\n%s\n' "$machine_name" "$output" >&2
+    if state=$("$machine_status") && [ "$state" != missing ]; then
+      boot_machine
+      return
+    fi
+    if [ "$attempt" = 1 ]; then
+      restart_container_system || return 1
+      state=$("$machine_status") || return 1
+      if [ "$state" != missing ]; then
+        boot_machine
+        return
+      fi
+    fi
+  done
+  return 1
+}
+
+# Bootstrap uses machine run, which boots the previous init and watchdog.
+# Stop again so the next boot loads the new guest configuration.
+# Globals:
+#   bootstrap_machine
+# Returns:
+#   Exits on any failed transition.
+bootstrap_and_boot() {
+  stop_machine
+  "$bootstrap_machine"
+  stop_machine
+  boot_machine
+}
+
+# Accept an older unnamed hash only when it matches the requested image.
+# Unknown records must never authorize deletion, even via an SSH probe.
+# Globals:
+#   machine_generation, machine_name
+# Outputs:
+#   Prints keep, migrate or replace.
+# Returns:
+#   1 for missing, unreadable, malformed or foreign records.
+generation_action() {
+  local record
+  if [ -f machine-generation ] && record=$(cat machine-generation); then
+    if [ "$record" = "$machine_generation $machine_name" ]; then
+      echo keep
+      return
+    elif [ "$record" = "$machine_generation" ]; then
+      echo migrate
+      return
+    elif [[ $record == *" "* && ${record%% *} =~ ^[0-9a-f]{64}$ ]] && [ "${record#* }" = "$machine_name" ]; then
+      echo replace
+      return
+    fi
+  fi
+  echo "hexbox: cannot verify $machine_name. Restore its matching machine-generation file or explicitly run 'hb builder reset' to delete its store." >&2
+  return 1
+}
+
+# Reconcile an existing guest or create a replacement under the lifecycle lock.
+# Globals:
+#   timeout_bin, container_bin, machine_status, machine_name, machine_generation,
+#   bootstrap_version, machine_create_cpus, machine_create_memory, machine_create_home_mount
+# Arguments:
+#   start or reset. Only reset may discard a guest with an unknown record.
+# Returns:
+#   Exits on an uncertain inspection or failed transition.
+reconcile_machine() {
+  local state action current_version record_tmp
+  if ! "$timeout_bin" 5 "$container_bin" system status > /dev/null 2>&1; then
+    "$timeout_bin" 60 "$container_bin" system start --enable-kernel-install > /dev/null
+  fi
+  if ! state=$("$machine_status"); then
+    echo "hexbox: machine state unavailable, restarting Apple container services" >&2
+    restart_container_system
+    state=$("$machine_status")
+  fi
+
+  if [ "$state" = missing ]; then
+    action=create
+  elif [ "$1" = reset ]; then
+    action=replace
+  else
+    action=$(generation_action)
+  fi
+  if [ "$action" = create ] || [ "$action" = replace ]; then
+    if [ -d machine-generation ]; then
+      echo "hexbox: expected a file at $workdir/machine-generation" >&2
+      return 1
+    fi
+    prepare_image
+    if [ "$action" = replace ]; then
+      echo "hexbox: replacing $machine_name and deleting its guest-local /nix store" >&2
+      remove_machine
+    fi
+    # A partial replacement must not inherit authority from the old disk.
+    rm -f machine-generation
+    create_machine
+    bootstrap_and_boot
+  else
+    "$timeout_bin" 5 "$container_bin" machine set -n "$machine_name" \
+      cpus="$machine_create_cpus" memory="$machine_create_memory" home-mount="$machine_create_home_mount" > /dev/null
+    boot_machine
+    current_version=$("$timeout_bin" 60 "$container_bin" machine run --root -i -n "$machine_name" \
+      /bin/cat /nix/var/hexbox/bootstrap-version < /dev/null)
+    if [ "$current_version" != "$bootstrap_version" ]; then
+      bootstrap_and_boot
+    fi
+  fi
+  if [ "$action" != keep ]; then
+    record_tmp=$(mktemp ./machine-generation.XXXXXXXX)
+    printf '%s %s\n' "$machine_generation" "$machine_name" > "$record_tmp"
+    mv -f "$record_tmp" machine-generation
+  fi
+}
+
+mkdir -p "$workdir"
+cd "$workdir" || exit 1
+# Opening the file fails immediately on a bad directory. The OS releases the
+# lock on exit, including interruption, without stale PID recovery.
+exec 9> lifecycle.lock
+"$flock_bin" -w 600 9
+reconcile_machine "$machine_action"
