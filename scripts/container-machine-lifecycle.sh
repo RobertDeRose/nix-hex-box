@@ -55,14 +55,19 @@ boot_machine() {
 }
 
 # Retry removal once. A timed-out request may have completed in the meantime.
+# Arguments:
+#   Expected disk ID. Empty only for an explicit reset.
 # Globals:
 #   timeout_bin, container_bin, machine_name, machine_status
 # Returns:
 #   0 only after a successful removal or confirmed absence.
 remove_machine() {
   local attempt output state
-  "$timeout_bin" 30 "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
   for attempt in 1 2; do
+    # The name may have been reused while pulling or restarting the service.
+    if [ -n "$1" ]; then verify_disk "$1"; fi
+    echo "hexbox: replacing $machine_name and deleting its guest-local /nix store" >&2
+    "$timeout_bin" 30 "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
     if output=$("$timeout_bin" 60 "$container_bin" machine rm "$machine_name" 2>&1); then
       return 0
     fi
@@ -94,8 +99,8 @@ prepare_image() {
   fi
 }
 
-# Use normal creation for Apple's first-boot user setup. Recover a late
-# success by probing the guest. Never delete an unexpected partial machine.
+# Retry only after confirmed absence. A failed create followed by an
+# existing name cannot distinguish late success from another creator.
 # Globals:
 #   timeout_bin, container_bin, image_tag, machine_name, machine_status,
 #   machine_create_cpus, machine_create_memory, machine_create_home_mount
@@ -110,17 +115,13 @@ create_machine() {
       return 0
     fi
     printf 'hexbox: machine create failed for %s\n%s\n' "$machine_name" "$output" >&2
-    if state=$("$machine_status") && [ "$state" != missing ]; then
-      boot_machine
-      return
-    fi
     if [ "$attempt" = 1 ]; then
-      restart_container_system || return 1
-      state=$("$machine_status") || return 1
-      if [ "$state" != missing ]; then
-        boot_machine
-        return
+      if state=$("$machine_status") && [ "$state" != missing ]; then
+        return 1
       fi
+      restart_container_system
+      state=$("$machine_status")
+      [ "$state" = missing ] || return 1
     fi
   done
   return 1
@@ -173,26 +174,95 @@ bootstrap_and_boot() {
   active_version "$bootstrap_version"
 }
 
-# Accept an older unnamed hash only when it matches the requested image.
-# Unknown records must never authorize deletion, even via an SSH probe.
+# Verify a disk before applying settings, resuming setup or removing it.
+# Arguments:
+#   The disk ID previously saved by this installation.
+# Returns:
+#   Nonzero for an unknown disk or an unreadable marker.
+verify_disk() {
+  local actual
+  if ! actual=$(
+    guest_script /nix/var/hexbox/machine-id << 'GUEST'
+cat "$1"
+GUEST
+  ) || [ "$actual" != "$1" ]; then
+    echo "hexbox: cannot verify disk identity for $machine_name. Check the machine name and state directory." >&2
+    return 1
+  fi
+}
+
+# Assign a fresh ID to each newly created disk or verified legacy guest.
+# A custom image may already contain a marker from another installation.
+# Outputs:
+#   The guest's persistent, randomly assigned disk ID.
+enroll_disk() {
+  local id
+  id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+  [[ $id =~ ^[0-9a-f]{32}$ ]] || return 1
+  guest_script /nix/var/hexbox/machine-id "$id" << 'GUEST'
+set -eu
+mkdir -p "${1%/*}"
+printf '%s\n' "$2" > "$1.tmp"
+mv -f "$1.tmp" "$1"
+cat "$1"
+GUEST
+}
+
+# Write one complete record. A pending record can only resume the same setup.
+# Arguments:
+#   Phase (pending or ready) and disk ID.
+# Globals:
+#   machine_generation, machine_name
+write_record() {
+  local tmp
+  [[ $2 =~ ^[0-9a-f]{32}$ ]] || return 1
+  tmp=$(mktemp ./machine-generation.XXXXXXXX)
+  printf '%s %s %s %s\n' "$1" "$2" "$machine_generation" "$machine_name" > "$tmp"
+  mv -f "$tmp" machine-generation
+}
+
+# Legacy images installed a copy of the per-builder host public key with
+# the original machine name in the comment. Never migrate on the hash alone.
+# Globals:
+#   machine_name, timeout_bin, container_bin
+# Returns:
+#   Nonzero unless the guest belongs to this state directory and name.
+verify_legacy_disk() {
+  local expected installed
+  expected=$(cut -d ' ' -f 1-2 ssh_host_ed25519_key.pub)
+  installed=$("$timeout_bin" 60 "$container_bin" machine run --root -i -n "$machine_name" \
+    /bin/cat /nix/var/hexbox/ssh_host_ed25519_key.pub < /dev/null)
+  if [ -z "$expected" ] || [ "$installed" != "$expected $machine_name-host" ]; then
+    echo "hexbox: legacy host identity does not match $machine_name. Restore its original configuration." >&2
+    return 1
+  fi
+}
+
+# Classify a record without authorizing any writes to the guest.
 # Globals:
 #   machine_generation, machine_name
 # Outputs:
-#   Prints keep, migrate or replace.
+#   Sets action and disk_id in reconcile_machine.
 # Returns:
-#   1 for missing, unreadable, malformed or foreign records.
-generation_action() {
-  local record
+#   Nonzero for missing, foreign, malformed or incompatible records.
+read_record() {
+  local record phase generation
   if [ -f machine-generation ] && record=$(cat machine-generation); then
-    if [ "$record" = "$machine_generation $machine_name" ]; then
-      echo keep
+    if [ "$record" = "$machine_generation" ] || [ "$record" = "$machine_generation $machine_name" ]; then
+      action=migrate
       return
-    elif [ "$record" = "$machine_generation" ]; then
-      echo migrate
-      return
-    elif [[ $record == *" "* && ${record%% *} =~ ^[0-9a-f]{64}$ ]] && [ "${record#* }" = "$machine_name" ]; then
-      echo replace
-      return
+    fi
+    read -r phase disk_id generation _ <<< "$record"
+    if [[ $disk_id =~ ^[0-9a-f]{32}$ && $generation =~ ^[0-9a-f]{64}$ ]] &&
+      [ "$record" = "$phase $disk_id $generation $machine_name" ]; then
+      if [ "$phase" = ready ]; then
+        action=keep
+        if [ "$generation" != "$machine_generation" ]; then action=replace; fi
+        return
+      elif [ "$phase" = pending ] && [ "$generation" = "$machine_generation" ]; then
+        action=resume
+        return
+      fi
     fi
   fi
   echo "hexbox: cannot verify $machine_name. Restore its matching machine-generation file or explicitly run 'hb builder reset' to delete its store." >&2
@@ -208,7 +278,7 @@ generation_action() {
 # Returns:
 #   Exits on an uncertain inspection or failed transition.
 reconcile_machine() {
-  local state action current_version record_tmp
+  local state action current_version disk_id=
   if ! "$timeout_bin" 5 "$container_bin" system status > /dev/null 2>&1; then
     "$timeout_bin" 60 "$container_bin" system start --enable-kernel-install > /dev/null
   fi
@@ -223,7 +293,7 @@ reconcile_machine() {
   elif [ "$1" = reset ]; then
     action=replace
   else
-    action=$(generation_action)
+    read_record
   fi
   if [ "$action" = create ] || [ "$action" = replace ]; then
     if [ -d machine-generation ]; then
@@ -232,26 +302,38 @@ reconcile_machine() {
     fi
     prepare_image
     if [ "$action" = replace ]; then
-      echo "hexbox: replacing $machine_name and deleting its guest-local /nix store" >&2
-      remove_machine
+      remove_machine "$disk_id"
     fi
     # A partial replacement must not inherit authority from the old disk.
     rm -f machine-generation
     create_machine
+    disk_id=$(enroll_disk)
+    write_record pending "$disk_id"
+    bootstrap_and_boot
+  elif [ "$action" = resume ]; then
+    verify_disk "$disk_id"
     bootstrap_and_boot
   else
+    if [ "$action" = migrate ]; then
+      verify_legacy_disk
+      disk_id=$(enroll_disk)
+    else
+      boot_machine
+      verify_disk "$disk_id"
+    fi
+    # Identity inspection boots a stopped guest. Restore its prior state so
+    # machine set takes effect on the intended boot.
+    if [ "$state" = stopped ]; then stop_machine; fi
     "$timeout_bin" 5 "$container_bin" machine set -n "$machine_name" \
       cpus="$machine_create_cpus" memory="$machine_create_memory" home-mount="$machine_create_home_mount" > /dev/null
-    boot_machine
+    if [ "$state" = stopped ]; then boot_machine; fi
     current_version=$(active_version)
     if [ "$current_version" != "$bootstrap_version" ]; then
       bootstrap_and_boot
     fi
   fi
   if [ "$action" != keep ]; then
-    record_tmp=$(mktemp ./machine-generation.XXXXXXXX)
-    printf '%s %s\n' "$machine_generation" "$machine_name" > "$record_tmp"
-    mv -f "$record_tmp" machine-generation
+    write_record ready "$disk_id"
   fi
 }
 

@@ -55,5 +55,7 @@ live in `scripts/container-machine-lifecycle.sh`. The host and CLI share the
 JSON reader in `scripts/machine-status.sh`. Guest configuration lives under
 `scripts/guest/` and image startup under `images/builder/`. Run
 `bash tests/container-machine-lifecycle.sh` and `bash tests/hb.sh` with
-GNU timeout, flock and jq available. `nix flake check --no-build --all-systems`
+GNU timeout, flock and jq available. On a Mac with Apple `container` running,
+`bash tests/guest-bootstrap.sh` exercises interrupted setup and rollback in
+a disposable container. `nix flake check --no-build --all-systems`
 evaluates the enabled example without activating it.

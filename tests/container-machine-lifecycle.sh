@@ -42,7 +42,9 @@ cd "$fixture"
 echo "$*" >> log
 case "$1 $2" in
   "system status" | "system stop" | "machine set") ;;
-  "system start") [ ! -f restart-failure ] ;;
+  "system start")
+    if [ -f swap ]; then echo foreign > disk-id; fi
+    [ ! -f restart-failure ] ;;
   "image pull") [ ! -f pull-failure ] ;;
   "image inspect") [ "$3" = example/builder:latest ] || [ -f cached ] ;;
   "build --pull") [ ! -f build-failure ] ;;
@@ -54,7 +56,7 @@ case "$1 $2" in
       ambiguous) printf '%s\n' '{"status":"running"}' '{"status":"stopped"}' ;;
       timeout) exit 124 ;;
       starting) echo '{"status":"starting"}' ;;
-      *) printf '[{"id":"nix-builder","status":"%s"}]\n' "$(cat machine)" ;;
+      *) printf '[{"id":"%s","status":"%s"}]\n' "$3" "$(cat machine)" ;;
     esac ;;
   "machine create")
     [ "$(cat machine)" = missing ] || exit 2
@@ -63,6 +65,7 @@ case "$1 $2" in
       while [ -f hold ]; do sleep 0.05; done
     fi
     echo running > machine
+    rm -f disk-id
     echo initial > version
     if [ -f late-success ]; then exit 1; fi ;;
   "machine stop")
@@ -85,6 +88,10 @@ case "$1 $2" in
       fi
     fi
     case "$*" in
+      *ssh_host_ed25519_key.pub) cat guest-key ;;
+      *machine-id*)
+        shift 9
+        exec /bin/sh -s "$fixture/disk-id" "$@" ;;
       *bootstrap-version*)
         [ ! -f transport-failure ] || exit 8
         shift 9
@@ -121,7 +128,7 @@ echo missing > "$tmp/machine"
 touch "$tmp/delayed"
 lifecycle
 grep -Fxq 'machine create example/builder:latest --name nix-builder --cpus 4 --memory 8G --home-mount none' "$log"
-[ "$(cat "$record")" = "$machine_generation $machine_name" ]
+[ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
 [ "$(cat "$tmp/live")" = "$bootstrap_version" ]
 
 # Old CLI invocations cannot undo a newly activated configuration.
@@ -151,13 +158,28 @@ reject_command 'machine rm'
 reject_command 'machine create'
 reject_command 'machine stop'
 
-# A matching legacy hash migrates without a reset. A wedged guest needs a stop.
+# A legacy record is tied to the old machine by the installed host public key.
 echo running > "$tmp/machine"
 echo "$machine_generation" > "$record"
+rm "$tmp/disk-id"
+echo 'ssh-ed25519 original nix-builder-host' > "$workdir/ssh_host_ed25519_key.pub"
+echo 'ssh-ed25519 unrelated nix-builder-host' > "$tmp/guest-key"
+: > "$log"
+expect_failure
+cp "$workdir/ssh_host_ed25519_key.pub" "$tmp/guest-key"
+machine_name=other expect_failure
+reject_command 'machine set'
+reject_command 'machine rm'
+reject_command 'bootstrap'
+[ ! -e "$tmp/disk-id" ]
+lifecycle
+[ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
+
+# A verified guest can recover from a stale running state.
 touch "$tmp/stale"
 : > "$log"
 lifecycle
-[ "$(cat "$record")" = "$machine_generation $machine_name" ]
+[ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
 [ "$(grep -c '^machine run --root -i -n nix-builder true$' "$log")" -eq 2 ]
 [ "$(grep -c '^machine stop ' "$log")" -eq 1 ]
 reject_command 'machine rm'
@@ -193,6 +215,17 @@ rm "$tmp/transport-failure"
 if grep -Fxq bootstrap "$log"; then exit 1; fi
 reject_command 'machine rm'
 
+# Reusing a machine name cannot authorize changes to another disk.
+mv "$tmp/disk-id" "$tmp/original-id"
+: > "$log"
+expect_failure
+echo 00000000000000000000000000000000 > "$tmp/disk-id"
+machine_generation=$(printf '%064d' 2) expect_failure
+reject_command 'machine set'
+reject_command 'machine stop'
+reject_command 'machine rm'
+mv "$tmp/original-id" "$tmp/disk-id"
+
 # Neither a failed pull nor a failed custom build can tear down a working disk.
 machine_generation=$(printf '%064d' 2)
 : > "$log"
@@ -217,7 +250,7 @@ rm "$tmp/cached"
 # Both paths tolerate a late removal, but must propagate genuine failures.
 for machine_action in start reset; do
   : > "$log"
-  printf '%064d %s\n' 3 "$machine_name" > "$record"
+  printf 'ready %s %064d %s\n' "$(cat "$tmp/disk-id")" 3 "$machine_name" > "$record"
   touch "$tmp/busy" "$tmp/late-remove"
   lifecycle
   [ "$(grep -c '^machine rm ' "$log")" -eq 2 ]
@@ -235,9 +268,56 @@ expect_failure
 reject_command 'machine create'
 rm "$tmp/cannot-remove"
 rm "$record"
+# If creation reports failure, a guest that appeared cannot prove ownership.
 touch "$tmp/late-success"
-lifecycle
+: > "$log"
+expect_failure
+reject_command bootstrap
+[ ! -f "$record" ]
 rm "$tmp/late-success"
+
+# An interruption after creation can resume only on the original disk.
+touch "$tmp/interrupt"
+expect_failure
+rm "$tmp/interrupt"
+[ "$(cat "$record")" = "pending $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
+machine_action=start
+: > "$log"
+machine_generation=$(printf '%064d' 9) expect_failure
+mv "$tmp/disk-id" "$tmp/original-id"
+expect_failure
+reject_command 'machine rm'
+reject_command 'bootstrap'
+mv "$tmp/original-id" "$tmp/disk-id"
+lifecycle
+reject_command 'machine create'
+reject_command 'machine rm'
+grep -Fxq bootstrap "$log"
+[ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
+
+# Failure to publish the final record must leave a resumable pending setup.
+mkdir "$tmp/bin"
+cat > "$tmp/bin/mv" << 'EOF'
+#!/bin/sh
+if [ "$3" = machine-generation ] && grep -q '^ready ' "$2"; then exit 1; fi
+exec /bin/mv "$@"
+EOF
+chmod +x "$tmp/bin/mv"
+PATH="$tmp/bin:$PATH" machine_action=reset expect_failure
+grep -q '^pending ' "$record"
+: > "$log"
+lifecycle
+grep -q '^ready ' "$record"
+reject_command 'machine rm'
+reject_command 'machine create'
+
+# A replacement during service recovery invalidates the removal retry.
+touch "$tmp/busy" "$tmp/swap"
+: > "$log"
+machine_generation=$(printf '%064d' 9) expect_failure
+[ "$(grep -c '^machine rm ' "$log")" -eq 1 ]
+reject_command 'machine create'
+rm "$tmp/swap"
 
 # A delayed first creation must hold the lock across the entire transition.
 for other in start reset; do

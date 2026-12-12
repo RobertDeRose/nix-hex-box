@@ -40,16 +40,22 @@ Activation, startup and reset share a lock. If a switch finishes before an
 older request gets the lock, HexBox rejects that request. Retry with the
 currently installed `hb`.
 
-HexBox pulls or builds the replacement before
-removing the existing machine. A failed pull or build leaves the disk intact.
-After successful setup it records the image identity and machine name together.
+HexBox pulls or builds the replacement before removing the existing machine.
+A failed pull or build leaves the disk intact. Before each automatic removal
+attempt, it checks a random ID stored on the disk against `machine-generation`
+on your Mac. Inspecting the disk can boot a stopped machine.
 
-If an existing machine has a missing, unreadable or unrelated record, startup
-stops. Restore the matching `machine-generation` file or return to the original
-`workingDirectory`. An old unnamed record is upgraded in place only if the image
-hash matches. An older custom image can require an explicit reset because
-the new identity uses file contents. Confirm the name and save anything you
-need before resetting.
+A new disk gets a pending record before setup starts. If setup or the final
+record update fails, restore the missing prerequisites and run
+`hb builder repair`. A pending record allows setup to resume on that same disk
+and image only. Automatic replacement requires a ready record.
+
+If a record is missing, unreadable or unrelated, startup stops. Restore the
+matching state directory or return to the original `workingDirectory`.
+Migration of an older record requires a matching image hash, the original
+guest host public key and the machine name in its generated key comment.
+An older custom image can require an explicit reset because the new identity
+uses file contents. Confirm the name and save anything you need before resetting.
 
 Changing the SSH user, port, idle settings or guest setup scripts updates the
 machine in place. Bootstrap starts the guest, so HexBox stops it again and

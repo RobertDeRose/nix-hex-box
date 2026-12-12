@@ -43,7 +43,7 @@ again and run `hb builder reset`. A reset deletes the guest store.
 | File | What it is |
 |---|---|
 | `ssh_config`, `ssh_config_root` | SSH settings for the two builder host names |
-| `machine-generation` | Image identity and machine name. Keep this record with the machine it describes |
+| `machine-generation` | Setup phase, disk ID, image identity and machine name. Keep this with the matching machine |
 | `active-machine` | The Nix store path of the active lifecycle program. Older invocations cannot change the machine |
 | `lifecycle.lock` | Serializes activation, startup and reset. The OS releases the lock on exit |
 | `hexbox-readiness.log` | Start and outcome of each SSH wait. Each switch clears this log |

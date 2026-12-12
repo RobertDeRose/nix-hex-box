@@ -38,12 +38,14 @@ Context file changes require a version bump.
   probe and retries stale machine state after stopping it.
 - The guest `/nix` store lives in the machine's persistent storage and survives
   stop/start cycles.
-- A single lock serializes startup and reset. Only a recorded image change
-  for the same machine or explicit reset permits replacement. The replacement
+- Activation, startup and reset share one lock. Stale requests fail.
+  Automatic replacement requires a ready record and a matching disk ID.
+  Only explicit reset can discard an unverified machine. The replacement
   image must be available before removal. Both operations delete guest-local
-  store contents. An unverifiable record stops ordinary startup.
+  store contents.
 - Guest setup changes restart the same disk after bootstrap to reload init
-  and the watchdog. Matching legacy records migrate without replacement.
+  and the watchdog. Pending records allow resuming setup on the same disk
+  and image. Legacy migration verifies the image, host public key and name.
 - SSH access uses `ProxyCommand ~/.local/state/hb/proxy.sh`.
 - The proxy uses `container machine run --root -i ... socat STDIO TCP:127.0.0.1:<containerPort>`,
   so it starts the machine on demand, closes cleanly when SSH finishes, and does
@@ -62,8 +64,9 @@ Context file changes require a version bump.
   The full SSH-login readiness check, bounded by `readiness.timeoutSeconds`,
   runs up to three times during repair and once during reset. Machine starts
   and inter-check delays have separate budgets.
-- `hb builder test` targets the configured remote store directly. It bypasses
-  local builder scheduling, disables substitution and generates a fresh derivation.
+- `hb builder test` targets the configured store directly with `ssh-ng`.
+  With `ssh` it checks the store and builds on the selected guest over SSH.
+  Both paths bypass host scheduling and build a fresh derivation without substitution.
 
 ## Helper Commands
 
