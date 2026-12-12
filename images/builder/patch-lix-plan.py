@@ -1,4 +1,10 @@
 #!/usr/bin/env python3
+"""Skip default profile setup in the Lix installer plan.
+
+The image build links the installed Lix store path to the default profile.
+Update /tmp/lix-plan.json in place and fail if the expected action is absent.
+"""
+
 import json
 import sys
 

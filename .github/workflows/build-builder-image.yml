@@ -9,8 +9,7 @@ on:
       - main
     paths:
       - .github/workflows/build-builder-image.yml
-      - images/builder/Containerfile
-      - images/builder/patch-lix-plan.py
+      - images/builder/**
       - modules/runtime-versions.nix
 
 permissions:
