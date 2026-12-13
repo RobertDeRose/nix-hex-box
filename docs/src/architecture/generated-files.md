@@ -15,9 +15,10 @@ restore ownership of the state files, rebuild missing public halves and
 replace `known_hosts` atomically. Activation keeps a backup of each generated
 file while it installs the new configuration. If publication fails, it
 restores the previous CLI, SSH configuration and startup scripts before
-releasing the lock. It also restores the previous runtime owner's access
-and the state directory's permissions. Keep this directory dedicated to
-HexBox because activation assigns the whole tree to one owner and group.
+releasing the lock. Rollback restores the directory mode and each existing
+entry's original owner and group, including separately restored keys. Keep
+this directory dedicated to HexBox because a successful activation assigns
+the whole tree to the configured runtime owner and group.
 
 | File | What it is |
 |---|---|

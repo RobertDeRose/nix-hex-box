@@ -4,13 +4,17 @@
 declare -a destinations stages
 file_count=0
 state_directory=
+ownership_log=
 
 # Preserve access to an existing state tree if publication later fails.
 # Arguments:
 #   Resolved state directory and group for the new runtime owner.
 prepare_state() {
-  previous_owner=$("$tools/stat" -c '%u:%g' "$1")
   previous_mode=$("$tools/stat" -c '%a' "$1")
+  # Restored keys can have a different owner from their directory. Save both
+  # fields with NUL delimiters so whitespace in a path survives rollback.
+  ownership_log=$("$tools/mktemp" "$runtime_dir/ownership.XXXXXXXX")
+  find "$1" -exec "$tools/stat" --printf='%u:%g\0%n\0' {} + > "$ownership_log"
   state_directory=$1
   "$tools/chown" -R "$owner:$2" "$1"
   "$tools/chmod" 0700 "$1"
@@ -49,7 +53,7 @@ publish() {
 # Arguments:
 #   Exit status of the activation subshell.
 finish_publication() {
-  local i path stage
+  local i path stage previous_owner
   # One failed cleanup must not prevent restoration of the other files.
   set +e
   for ((i = file_count - 1; i >= 0; i--)); do
@@ -69,10 +73,13 @@ finish_publication() {
     "$tools/rmdir" "$stage"
   done
   if [ "$1" -ne 0 ] && [ -n "$state_directory" ]; then
-    "$tools/chown" -R "$previous_owner" "$state_directory" ||
-      echo "hexbox: could not restore ownership of $state_directory" >&2
+    while IFS= read -r -d '' previous_owner && IFS= read -r -d '' path; do
+      "$tools/chown" -h "$previous_owner" "$path" ||
+        echo "hexbox: could not restore ownership of $path" >&2
+    done < "$ownership_log"
     "$tools/chmod" "$previous_mode" "$state_directory" ||
       echo "hexbox: could not restore permissions on $state_directory" >&2
   fi
+  if [ -n "$ownership_log" ]; then "$tools/rm" -f "$ownership_log"; fi
 }
 trap 'finish_publication "$?"' EXIT
