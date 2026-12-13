@@ -12,8 +12,10 @@ them by hand; change your configuration instead.
 
 The first switch creates two key pairs. Later switches keep the private keys,
 restore ownership of the state files, rebuild missing public halves and
-replace `known_hosts` atomically. If refresh fails, activation reports the
-state directory and leaves the previous CLI and startup scripts in place.
+replace `known_hosts` atomically. Activation keeps a backup of each generated
+file while it installs the new configuration. If publication fails, it
+restores the previous CLI, SSH configuration and startup scripts before
+releasing the lock.
 
 | File | What it is |
 |---|---|
@@ -49,10 +51,10 @@ again and run `hb builder reset`. A reset deletes the guest store.
 
 ## Elsewhere
 
-- `~/.local/state/hexbox-runtime` holds `lifecycle.lock` and `active-machine`
-  for the runtime owner. The lock serializes activation, startup and reset.
-  The marker identifies the active lifecycle program. Both stay in place when
-  you change `workingDirectory`.
+- `/private/var/db/hexbox` is managed by root. The runtime opens
+  `lifecycle.lock` read-only to serialize activation, startup and reset.
+  Only activation writes `active-machine`, which identifies the active
+  lifecycle program. These paths stay fixed when `workingDirectory` changes.
 - `/usr/local/bin/hb` is the `hb` helper.
 - `/etc/ssh/ssh_config.d/201-container-builder.conf` makes `ssh nix-builder`
   work from any terminal, and lets the Nix daemon find the builder.

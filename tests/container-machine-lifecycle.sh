@@ -19,6 +19,8 @@ record="$workdir/machine-generation"
 export machine_request=active-wrapper
 export runtime_dir="$tmp/runtime"
 mkdir -p "$workdir" "$runtime_dir"
+touch "$runtime_dir/lifecycle.lock"
+chmod 0444 "$runtime_dir/lifecycle.lock"
 echo "$machine_request" > "$runtime_dir/active-machine"
 
 cat > "$machine_status" << 'EOF'

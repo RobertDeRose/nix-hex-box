@@ -40,7 +40,8 @@ jobs:
         run: |
           hadolint images/builder/Containerfile
           bash scripts/build-hb.sh --check
-      - name: Test machine lifecycle and CLI
+      - name: Test activation, machine lifecycle and CLI
         run: |
+          bash tests/publish-builder.sh
           bash tests/container-machine-lifecycle.sh
           bash tests/hb.sh

@@ -38,9 +38,9 @@ Context file changes require a version bump.
   probe. Recovery verifies the disk before stopping a running guest.
 - The guest `/nix` store lives in the machine's persistent storage and survives
   stop/start cycles.
-- Activation, startup and reset share an owner lock and active marker in
-  `~/.local/state/hexbox-runtime`. Moving the state directory preserves both.
-  A failed key refresh leaves the previous CLI and startup scripts installed.
+- Activation, startup and reset use a root-managed lock and active marker in
+  `/private/var/db/hexbox`. Moving the state directory preserves both.
+  A failed key refresh or publication restores the previous entry points.
 - Startup rejects an image mismatch. Only `hb builder reset` can replace
   the machine and delete its guest store. The replacement image must be
   available before removal.

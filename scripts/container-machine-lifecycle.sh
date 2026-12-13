@@ -363,7 +363,7 @@ reconcile_machine() {
 }
 
 # Check the owner's active program before touching a possibly retired directory.
-exec 9<> "$runtime_dir/lifecycle.lock"
+exec 9< "$runtime_dir/lifecycle.lock"
 "$flock_bin" -w 600 9
 if [ "$(cat "$runtime_dir/active-machine")" != "$machine_request" ]; then
   echo "hexbox: stale or missing active configuration. Retry with the currently installed hb." >&2

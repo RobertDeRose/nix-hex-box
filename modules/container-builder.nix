@@ -21,8 +21,8 @@ let
   owner = cfg.user;
 
   workDir = cfg.workingDirectory;
-  # A retained command must share the switch lock even after a state move.
-  runtimeDir = "/Users/${owner}/.local/state/hexbox-runtime";
+  # The system-wide hb and its active lifecycle program switch together.
+  runtimeDir = "/private/var/db/hexbox";
   # Run the user-installed container CLI. Search the caller's PATH first, then the
   # Homebrew, /usr/local, and runtime-user mise shim directories, because
   # background services may have a minimal PATH. Exit 127 if it is not found.
@@ -605,29 +605,33 @@ in
         workdir=${escapeShellArg workDir}
         runtime_dir=${escapeShellArg runtimeDir}
         tools=${pkgs.coreutils}/bin
-        "$tools/install" -d -m 0700 -o "$owner" -g staff "$runtime_dir"
-        exec 9<> "$runtime_dir/lifecycle.lock"
-        /usr/sbin/chown "$owner":staff "$runtime_dir/lifecycle.lock"
+        # Keep the lock inode across switches. The runtime opens it read-only.
+        if [ -L "$runtime_dir" ] || [ -L "$runtime_dir/lifecycle.lock" ]; then
+          echo "hexbox: expected a system directory and regular lock in $runtime_dir" >&2
+          exit 1
+        fi
+        "$tools/install" -d -m 0755 -o root -g wheel "$runtime_dir"
+        exec 9>> "$runtime_dir/lifecycle.lock"
+        /bin/chmod 0644 "$runtime_dir/lifecycle.lock"
         ${pkgs.flock}/bin/flock -w 600 9
 
         # Restored keys can belong to root. Keep the installed entry points
         # and active program together if refreshing the owner's state fails.
         "$tools/mkdir" -p "$workdir" /usr/local/bin
+        state_path=$("$tools/realpath" "$workdir")
+        if [[ "$state_path" == / || "$runtime_dir/" == "$state_path/"* ]]; then
+          echo "hexbox: workingDirectory cannot contain $runtime_dir" >&2
+          exit 1
+        fi
         /usr/sbin/chown -R "$owner":staff "$workdir"
         /bin/chmod 0700 "$workdir"
+        ${builtins.readFile ./../scripts/publish-builder.sh}
+        save_previous "$workdir/known_hosts"
         if ! /usr/bin/sudo -n -u "$owner" -H ${bootstrapKeysScript} >/dev/null; then
           echo "hexbox: could not refresh SSH keys and known_hosts in $workdir" >&2
           exit 1
         fi
 
-        # Readers that run outside the lock must only see complete files.
-        # Arguments: mode, source, destination and optional owner.
-        publish() (
-          tmp=$("$tools/mktemp" "$3.XXXXXXXX")
-          trap '/bin/rm -f "$tmp"' EXIT
-          "$tools/install" -m "$1" -o "''${4:-$owner}" "$2" "$tmp"
-          "$tools/mv" -fT "$tmp" "$3"
-        )
         ${optionalString hasCustomImageContainerfile ''
           "$tools/mkdir" -p "$workdir/builder-image/context"
           publish 0644 ${escapeShellArg image.containerfile} "$workdir/builder-image/Containerfile"
@@ -644,7 +648,7 @@ in
         publish 0644 ${userSshConfig} "$workdir/ssh_config"
         publish 0644 ${rootSshConfig} "$workdir/ssh_config_root"
         publish 0755 ${helperScript} /usr/local/bin/hb root
-        publish 0644 ${pkgs.writeText "hexbox-active-machine" "${machineScript}"} "$runtime_dir/active-machine"
+        publish 0644 ${pkgs.writeText "hexbox-active-machine" "${machineScript}"} "$runtime_dir/active-machine" root
       )
     '';
 

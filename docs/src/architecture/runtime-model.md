@@ -35,7 +35,7 @@ settings to keep using the machine, or save any data you need and run
 `hb builder reset`. **Reset deletes the named machine and its guest store.**
 Outputs already copied back to your Mac are unaffected.
 
-Activation, startup and reset share a lock for the runtime owner. If a switch
+Activation, startup and reset share a system-wide lock. If a switch
 finishes before an older request gets the lock, HexBox rejects that request,
 even after a change of `workingDirectory`. Retry with the installed `hb`.
 

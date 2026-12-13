@@ -50,12 +50,14 @@ and `shfmt -i 2 -s -ci -sr`. Verify with `bash scripts/build-hb.sh --check`.
 Maintain the three completions in `assets/completions/` by hand and run
 `bash tests/completions.sh` with Bash, Zsh and Fish installed.
 
-The Nix module supplies paths, options and version hashes. Lifecycle decisions
-live in `scripts/container-machine-lifecycle.sh`. The host and CLI share the
+The Nix module supplies paths, options and version hashes. The activation
+script uses `scripts/publish-builder.sh` to roll back failed updates.
+Lifecycle decisions live in `scripts/container-machine-lifecycle.sh`. The host and CLI share the
 JSON reader in `scripts/machine-status.sh`. Guest configuration lives under
 `scripts/guest/` and image startup under `images/builder/`. Run
-`bash tests/container-machine-lifecycle.sh` and `bash tests/hb.sh` with
-GNU timeout, flock and jq available. On a Mac with Apple `container` running,
+`bash tests/publish-builder.sh`, `bash tests/container-machine-lifecycle.sh`
+and `bash tests/hb.sh` with GNU coreutils, flock and jq available. On a Mac
+with Apple `container` running,
 `bash tests/guest-bootstrap.sh` exercises interrupted setup and rollback in
 a disposable container. `nix flake check --no-build --all-systems`
 evaluates the enabled example without activating it.
