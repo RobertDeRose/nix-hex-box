@@ -44,12 +44,11 @@ echo "$*" >> log
 start_instance() {
   echo running > machine
   echo "$machine_name-$$" > instance
+  echo "boot-$$" > boot-id
 }
 case "$1 $2" in
   "system status" | "system stop" | "machine set") ;;
-  "system start")
-    if [ -f swap ]; then echo foreign > disk-id; fi
-    [ ! -f restart-failure ] ;;
+  "system start") [ ! -f restart-failure ] ;;
   "image pull") [ ! -f pull-failure ] ;;
   "image inspect") [ "$3" = example/builder:latest ] || [ -f cached ] ;;
   "build --pull") [ ! -f build-failure ] ;;
@@ -78,7 +77,8 @@ case "$1 $2" in
     rm -f stale ;;
   "stop "*)
     [ "$2" = "$(cat instance)" ] || exit 1
-    echo stopped > machine ;;
+    echo stopped > machine
+    rm -f stale ;;
   "exec --user")
     shift 3
     if [ "$1" = -i ]; then
@@ -91,7 +91,7 @@ case "$1 $2" in
     case "$3" in
       *ssh_host_ed25519_key.pub) cat guest-key ;;
       *machine-id) cat disk-id ;;
-      *boot_id) cat instance ;;
+      *boot_id) cat boot-id ;;
       *) exit 3 ;;
     esac ;;
   "machine rm")
@@ -112,8 +112,11 @@ case "$1 $2" in
     fi
     case "$*" in
       *boot_id)
-        cat instance
-        if [ -f swap-after-boot ]; then echo "$machine_name-replacement" > instance; fi ;;
+        cat boot-id
+        if [ -f swap-after-boot ]; then
+          echo "$machine_name-replacement" > instance
+          echo replacement-boot > boot-id
+        fi ;;
       *bootstrap-version*)
         [ ! -f transport-failure ] || exit 8
         shift 9
@@ -210,13 +213,21 @@ reject_command 'bootstrap'
 lifecycle
 [ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
 
-# A verified guest can recover from a stale running state.
+# A failed probe must never stop a running guest with an unrelated disk.
 touch "$tmp/stale"
+mv "$tmp/disk-id" "$tmp/saved-id"
+echo foreign > "$tmp/disk-id"
+: > "$log"
+expect_failure
+reject_command 'stop '
+mv "$tmp/saved-id" "$tmp/disk-id"
+
+# A verified guest can recover from a stale running state.
 : > "$log"
 lifecycle
 [ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
 [ "$(grep -c '^machine run --root -i -n nix-builder true$' "$log")" -eq 2 ]
-[ "$(grep -c '^machine stop ' "$log")" -eq 1 ]
+[ "$(grep -c '^stop nix-builder-' "$log")" -eq 1 ]
 reject_command 'machine rm'
 reject_command '/sbin/init'
 
@@ -224,7 +235,7 @@ for policy in disabled enabled-300 enabled-600; do
   : > "$log"
   bootstrap_version="$policy" lifecycle
   [ "$(cat "$tmp/live")" = "$policy" ]
-  [ "$(grep -c '^machine stop ' "$log")" -eq 2 ]
+  [ "$(grep -c '^stop nix-builder-' "$log")" -eq 2 ]
   reject_command 'machine rm'
 done
 
@@ -266,22 +277,35 @@ expect_failure
 [ "$(cat "$tmp/machine")" = stopped ]
 grep -Fxq "stop $(cat "$tmp/instance")" "$log"
 for swap in swap-after-boot swap-on-read; do
+  : > "$log"
   echo stopped > "$tmp/machine"
   touch "$tmp/$swap"
   expect_failure
   [ "$(cat "$tmp/machine")" = running ]
-  reject_command 'stop nix-builder-replacement'
-  reject_command 'machine stop'
+  reject_command 'stop '
   rm "$tmp/$swap"
 done
 mv "$tmp/original-id" "$tmp/disk-id"
 
-# Neither a failed pull nor a failed custom build can tear down a working disk.
+# An image change alone cannot authorize replacing even a verified disk.
 machine_generation=$(printf '%064d' 2)
 : > "$log"
+expect_failure
+grep -Fq 'hb builder reset' "$tmp/error"
+image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe expect_failure
+reject_command 'image pull'
+reject_command 'build --pull'
+reject_command 'machine rm'
+reject_command 'stop '
+reject_command 'machine create'
+
+# Even an explicit reset must prepare the image before removing a disk.
+machine_action=reset
 touch "$tmp/pull-failure" "$tmp/build-failure"
 expect_failure
 image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe expect_failure
+grep -Fq 'image pull' "$log"
+grep -Fq 'build --pull' "$log"
 reject_command 'machine rm'
 reject_command 'machine stop'
 rm "$tmp/pull-failure" "$tmp/build-failure"
@@ -297,16 +321,13 @@ reject_command 'build --pull'
 reject_command 'image pull'
 rm "$tmp/cached"
 
-# Both paths tolerate a late removal, but must propagate genuine failures.
-for machine_action in start reset; do
-  : > "$log"
-  printf 'ready %s %064d %s\n' "$(cat "$tmp/disk-id")" 3 "$machine_name" > "$record"
-  touch "$tmp/busy" "$tmp/late-remove"
-  lifecycle
-  [ "$(grep -c '^machine rm ' "$log")" -eq 2 ]
-  [ "$(cat "$tmp/machine")" = running ]
-  rm "$tmp/late-remove"
-done
+# Reset tolerates late removal but propagates genuine failures.
+: > "$log"
+touch "$tmp/busy" "$tmp/late-remove"
+lifecycle
+[ "$(grep -c '^machine rm ' "$log")" -eq 2 ]
+[ "$(cat "$tmp/machine")" = running ]
+rm "$tmp/late-remove"
 touch "$tmp/cannot-remove" "$tmp/restart-failure"
 : > "$log"
 expect_failure
@@ -385,14 +406,6 @@ mv "$tmp/first-boot" "$tmp/instance"
 lifecycle
 grep -q '^ready ' "$record"
 reject_command 'machine create'
-
-# A replacement during service recovery invalidates the removal retry.
-touch "$tmp/busy" "$tmp/swap"
-: > "$log"
-machine_generation=$(printf '%064d' 9) expect_failure
-[ "$(grep -c '^machine rm ' "$log")" -eq 1 ]
-reject_command 'machine create'
-rm "$tmp/swap"
 
 # A delayed first creation must hold the lock across the entire transition.
 for other in start reset; do

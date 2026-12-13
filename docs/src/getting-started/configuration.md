@@ -91,9 +91,11 @@ keeps the same identity. After editing files that `COPY` reads from the context,
 change `nixVersion` to request a rebuild. Deleting a cached tag alone leaves
 a matching machine in place.
 
-**Changing image identity replaces a verified machine and deletes its guest
-store.** A changed registry image behind the same tag is picked up on creation
-or explicit reset. See [the replacement rules](../architecture/runtime-model.md#its-nix-store-is-kept).
+After changing image identity, save any guest data you need and run
+`hb builder reset` to apply the change. **Reset deletes the guest store.**
+Reverting the settings lets you keep the existing machine. A new registry
+image behind the same tag is picked up on creation or reset.
+See [the replacement rules](../architecture/runtime-model.md#its-nix-store-is-kept).
 
 ### Custom image requirements
 

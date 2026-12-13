@@ -28,22 +28,23 @@ On every boot, the machine also creates the `nixbld` build users and makes
 
 ## Its `/nix` store is kept
 
-Stopping and booting preserve the disk. Two operations replace it and delete
-the guest's store. Outputs already copied back to your Mac are unaffected.
-
-- `hb builder reset` explicitly authorizes replacement of the configured machine.
-- A change of [image identity](../getting-started/configuration.md#using-your-own-builder-image)
-  triggers replacement of a verified machine on the next start request. An
-  SSH connection can trigger that request, including a status probe of a running guest.
+Startup, SSH probes and `hb builder repair` preserve the disk. When the
+[image identity](../getting-started/configuration.md#using-your-own-builder-image)
+changes, startup stops and reports the mismatch. Restore the previous image
+settings to keep using the machine, or save any data you need and run
+`hb builder reset`. **Reset deletes the named machine and its guest store.**
+Outputs already copied back to your Mac are unaffected.
 
 Activation, startup and reset share a lock for the runtime owner. If a switch
 finishes before an older request gets the lock, HexBox rejects that request,
 even after a change of `workingDirectory`. Retry with the installed `hb`.
 
-HexBox pulls or builds the replacement before removing the existing machine.
-A failed pull or build leaves the disk intact. Before each automatic removal
-attempt, it checks a random ID stored on the disk against `machine-generation`
-on your Mac. Inspecting the disk can boot a stopped machine. If the disk
+Reset pulls or builds the replacement before removing the existing machine.
+A failed pull or build leaves the disk intact. Apple's runtime removes machines
+by name, so avoid reusing that name while reset is running.
+
+Ordinary startup compares the disk ID against `machine-generation` on your
+Mac. Inspecting the disk can boot a stopped machine. If the disk
 check fails, HexBox stops that guest only if it can still confirm the same
 boot. It leaves a previously running guest alone.
 
@@ -51,8 +52,7 @@ HexBox reserves a disk ID before creating a machine. Once creation succeeds,
 it records the running container ID and writes the disk ID to the guest. If
 that write fails, `hb builder repair` can retry it during the same boot.
 After a restart, repair requires the matching disk ID. A pending record
-allows setup to resume only for the original image. Automatic replacement
-requires a ready record.
+allows setup to resume only for the original image.
 
 If a record is missing, unreadable or unrelated, startup stops. Restore the
 matching state directory or return to the original `workingDirectory`.
@@ -82,11 +82,10 @@ been none for the idle timeout (five minutes by default), it stops the
 machine. Its log is `/var/log/hexbox-idle.log` inside the machine, which you
 can read with `hb builder logs idle`.
 
-When the machine starts, HexBox doesn't trust its reported status alone. It
-runs a quick command inside the machine to prove it actually works, and if
-that fails, stops the machine and boots it again. This recovers from the
-occasional machine that Apple's `container` reports as running but isn't
-responding.
+HexBox runs a short command to check that a running guest responds. If that
+fails, it verifies the disk ID before stopping the backing container and
+trying another boot. If the ID is missing or unreadable, recovery stops
+and leaves the running guest alone.
 
 ## Memory
 

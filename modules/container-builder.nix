@@ -434,7 +434,7 @@ in
     nixVersion = mkOption {
       type = types.str;
       default = runtimeVersions.builderImage.version;
-      description = "Published image tag or local image version. Change it when external build context contents change. A version change replaces the machine and its store.";
+      description = "Published image tag or local image version. Change it when external build context contents change. Applying an image change requires an explicit hb builder reset, which deletes the guest store.";
     };
 
     imageContainerfile = mkOption {

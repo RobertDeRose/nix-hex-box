@@ -35,16 +35,15 @@ Context file changes require a version bump.
   `services.container-builder.containerName`.
 - Machine creation uses Apple's normal boot path for first-time user setup;
   startup then proves liveness with a bounded `container machine run ... true`
-  probe and retries stale machine state after stopping it.
+  probe. Recovery verifies the disk before stopping a running guest.
 - The guest `/nix` store lives in the machine's persistent storage and survives
   stop/start cycles.
 - Activation, startup and reset share an owner lock and active marker in
   `~/.local/state/hexbox-runtime`. Moving the state directory preserves both.
   A failed key refresh leaves the previous CLI and startup scripts installed.
-  Automatic replacement requires a ready record and a matching disk ID.
-  Only explicit reset can discard an unverified machine. The replacement
-  image must be available before removal. Both operations delete guest-local
-  store contents.
+- Startup rejects an image mismatch. Only `hb builder reset` can replace
+  the machine and delete its guest store. The replacement image must be
+  available before removal.
 - Guest setup changes restart the same disk after bootstrap to reload init
   and the watchdog. A pending record reserves the disk ID before creation.
   The original boot can retry enrollment. Later boots need the matching

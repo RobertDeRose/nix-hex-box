@@ -12,17 +12,19 @@ restart_container_system() {
   "$timeout_bin" 60 "$container_bin" system start > /dev/null
 }
 
-# Wait for a confirmed stop before changing guest state.
+# Stop the verified backing container and wait for the machine to stop.
 # Globals:
-#   machine_status, timeout_bin, container_bin, machine_name
+#   machine_status, timeout_bin, container_bin, machine_name, disk_id
 # Returns:
-#   1 if the machine never reports stopped.
+#   1 if ownership cannot be verified or the machine never reports stopped.
 stop_machine() {
-  local attempt
+  local attempt instance
   if [ "$("$machine_status")" = stopped ]; then
     return 0
   fi
-  "$timeout_bin" 30 "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
+  # A failed liveness probe alone is not permission to stop a guest.
+  verify_guest running "$disk_id" || return 1
+  "$timeout_bin" 30 "$container_bin" stop "$instance" > /dev/null 2>&1 || true
   for ((attempt = 0; attempt < 30; attempt++)); do
     if [ "$("$machine_status")" = stopped ]; then
       return 0
@@ -54,21 +56,15 @@ boot_machine() {
   return 1
 }
 
-# Retry removal once. A timed-out request may have completed in the meantime.
-# Arguments:
-#   Expected disk ID. Empty only for an explicit reset.
+# Only an explicit reset may remove a machine. The runtime deletes by name,
+# so it cannot enforce an earlier identity check on the same disk.
 # Globals:
 #   timeout_bin, container_bin, machine_name, machine_status
 # Returns:
 #   0 only after a successful removal or confirmed absence.
 remove_machine() {
-  local attempt output state instance
+  local attempt output state
   for attempt in 1 2; do
-    # The name may have been reused while pulling or restarting the service.
-    if [ -n "$1" ]; then
-      state=$("$machine_status")
-      verify_guest "$state" "$1"
-    fi
     echo "hexbox: replacing $machine_name and deleting its guest-local /nix store" >&2
     "$timeout_bin" 30 "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
     if output=$("$timeout_bin" 60 "$container_bin" machine rm "$machine_name" 2>&1); then
@@ -183,7 +179,7 @@ bootstrap_and_boot() {
 # Arguments:
 #   Initial state and expected disk ID (empty for legacy migration).
 # Outputs:
-#   Sets instance in the caller for enrollment of a verified legacy guest.
+#   Sets instance in the caller for a targeted stop or legacy enrollment.
 # Returns:
 #   Nonzero on a missing marker, mismatch or failed inspection.
 verify_guest() {
@@ -204,7 +200,7 @@ cat "$1" 2>/dev/null || true
 GUEST
     )
   fi
-  instance=$("$machine_status" --instance)
+  instance=$("$machine_status" --instance) || return 1
   if actual=$("$timeout_bin" 60 "$container_bin" exec --user 0:0 "$instance" \
     /bin/cat "/nix/var/hexbox/$path" < /dev/null) && [ "$actual" = "$expected" ]; then
     return 0
@@ -272,11 +268,13 @@ read_record() {
     read -r phase disk_id generation _ <<< "$record"
     if [[ $disk_id =~ ^[0-9a-f]{32}$ && $generation =~ ^[0-9a-f]{64}$ ]] &&
       [ "$record" = "$phase $disk_id $generation $machine_name" ]; then
-      if [ "$phase" = ready ]; then
+      if [ "$generation" != "$machine_generation" ]; then
+        echo "hexbox: image changed for $machine_name. Restore the previous image settings or run 'hb builder reset' to delete its guest store and apply the change." >&2
+        return 1
+      elif [ "$phase" = ready ]; then
         action=keep
-        if [ "$generation" != "$machine_generation" ]; then action=replace; fi
         return
-      elif [[ $phase == pending || $phase == pending:?* ]] && [ "$generation" = "$machine_generation" ]; then
+      elif [[ $phase == pending || $phase == pending:?* ]]; then
         action=resume
         if [[ $phase == pending:* ]]; then enrollment=${phase#pending:}; fi
         return
@@ -292,11 +290,11 @@ read_record() {
 #   timeout_bin, container_bin, machine_status, machine_name, machine_generation,
 #   bootstrap_version, machine_create_cpus, machine_create_memory, machine_create_home_mount
 # Arguments:
-#   start or reset. Only reset may discard a guest with an unknown record.
+#   start or reset. Only reset may discard an existing guest.
 # Returns:
 #   Exits on an uncertain inspection or failed transition.
 reconcile_machine() {
-  local state action current_version disk_id='' instance='' enrollment=''
+  local state action current_version='' disk_id='' instance='' enrollment=''
   if ! "$timeout_bin" 5 "$container_bin" system status > /dev/null 2>&1; then
     "$timeout_bin" 60 "$container_bin" system start --enable-kernel-install > /dev/null
   fi
@@ -306,21 +304,20 @@ reconcile_machine() {
     state=$("$machine_status")
   fi
 
-  if [ "$state" = missing ]; then
+  if [ "$state" = missing ] || [ "$1" = reset ]; then
     action=create
-  elif [ "$1" = reset ]; then
-    action=replace
   else
     read_record
   fi
-  if [ "$action" = create ] || [ "$action" = replace ]; then
+
+  if [ "$action" = create ]; then
     if [ -d machine-generation ]; then
       echo "hexbox: expected a file at $workdir/machine-generation" >&2
       return 1
     fi
     prepare_image
-    if [ "$action" = replace ]; then
-      remove_machine "$disk_id"
+    if [ "$1" = reset ] && [ "$state" != missing ]; then
+      remove_machine
     fi
     # Reserve the ID before creation. A failed first write cannot strand a
     # new guest, and a pending ID can never authorize removal.
@@ -336,14 +333,12 @@ reconcile_machine() {
     write_record "pending:$instance" "$disk_id" ||
       echo "hexbox: could not save boot identity, recovery will require the disk marker" >&2
     enroll_disk "$instance" "$disk_id"
-    bootstrap_and_boot
   elif [ "$action" = resume ]; then
     if [ -n "$enrollment" ] && [ "$state" = running ] && [ "$("$machine_status" --instance)" = "$enrollment" ]; then
       enroll_disk "$enrollment" "$disk_id"
     else
       verify_guest "$state" "$disk_id"
     fi
-    bootstrap_and_boot
   else
     if [ "$state" = running ] && [ "$action" = keep ]; then boot_machine; fi
     verify_guest "$state" "$disk_id"
@@ -358,9 +353,9 @@ reconcile_machine() {
       cpus="$machine_create_cpus" memory="$machine_create_memory" home-mount="$machine_create_home_mount" > /dev/null
     if [ "$state" = stopped ]; then boot_machine; fi
     current_version=$(active_version)
-    if [ "$current_version" != "$bootstrap_version" ]; then
-      bootstrap_and_boot
-    fi
+  fi
+  if [ "$current_version" != "$bootstrap_version" ]; then
+    bootstrap_and_boot
   fi
   if [ "$action" != keep ]; then
     write_record ready "$disk_id"

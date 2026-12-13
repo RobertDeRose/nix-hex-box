@@ -51,7 +51,8 @@ hb builder repair
 
 1. Check Apple's service and request `system start --enable-kernel-install`
    if the status check fails.
-2. Start or reconcile the builder, preparing a replacement image if needed.
+2. Create a missing builder or start the existing one. Repair stops if the
+   configured image has changed.
 3. Run up to three SSH login checks in total. Each check includes all its
    login attempts and pauses in `readiness.timeoutSeconds`. Start calls and
    two-second delays between checks are separate. Reset runs one check.
@@ -69,7 +70,8 @@ hb builder reset
 
 This deletes the builder machine and creates a new one. It also deletes the
 builder's `/nix` store, so everything it built or downloaded is gone, and the
-next builds start from scratch. Use it when `repair` can't fix things.
+next builds start from scratch. Use reset to apply an image change after
+confirming the machine name and saving any guest data you need.
 
 ## Other commands
 

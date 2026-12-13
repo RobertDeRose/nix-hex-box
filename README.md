@@ -80,6 +80,10 @@ manual run also publishes the versioned tag from `modules/runtime-versions.nix`.
 If a push falls inside the waiting period, a later qualifying push or manual
 run is needed to publish that tag.
 
+If you change the configured image, startup pauses until you restore the
+previous settings or run `hb builder reset`. **Reset deletes the guest store.**
+Save any guest data you need first.
+
 ## Working on HexBox
 
 - The module is `modules/container-builder.nix`. The flake exports it as both

@@ -38,8 +38,8 @@ however you like.
   chips can't run virtual machines inside virtual machines.
 - The default image comes from GitHub's container registry, so the first start
   needs to reach it.
-- Replacing the machine, with `hb builder reset` or by changing the image,
-  deletes everything in its `/nix` store.
+- Only `hb builder reset` replaces a machine. It deletes the guest store.
+  Automatic removal would risk deleting a different machine under a reused name.
 - macOS only partly reclaims memory from a running machine. The memory is
   returned in full when the builder shuts down.
 

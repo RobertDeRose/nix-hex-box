@@ -111,9 +111,10 @@ when you intend to erase the named machine's store.
 
 ## Everything the builder had built is gone
 
-The builder's `/nix` store survives stopping and starting. It's emptied when
-the machine is replaced: by `hb builder reset`, or by HexBox after you change
-the builder image. The next builds will download or rebuild what they need.
+The builder's `/nix` store survives stopping and starting. If the configured
+image changes, startup waits for an explicit `hb builder reset` or a return
+to the previous settings. Reset deletes the guest store. The next builds
+will download or rebuild what they need.
 
 ## Containers can't reach `host.container.internal`
 

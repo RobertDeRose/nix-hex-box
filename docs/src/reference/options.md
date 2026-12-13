@@ -36,9 +36,9 @@ people change, and why, see [Configuration](../getting-started/configuration.md)
 | `imageContainerfile` | `null` | A Containerfile to build your own image from. See [custom image requirements](../getting-started/configuration.md#custom-image-requirements). |
 | `imageBuildContext` | `null` | An absolute path to a folder your Containerfile can copy files from. Without it, the build has an empty context. |
 
-A changed repository, version, Containerfile content or context path replaces
-a verified machine and empties its `/nix` store. Bump `nixVersion` when files
-inside an external context change.
+Changing the repository, version, Containerfile contents or context path
+requires `hb builder reset` to replace an existing machine. Reset empties
+its `/nix` store. Bump `nixVersion` when files inside an external context change.
 
 ## How Nix uses the builder
 
