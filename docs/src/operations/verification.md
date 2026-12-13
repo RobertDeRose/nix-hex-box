@@ -83,7 +83,7 @@ confirming the machine name and saving any guest data you need.
 | `hb builder logs` | Shows the builder's logs; see [Logs](./logs.md). |
 | `hb doctor` | Runs the checks below in order. Skips the host check when exposure is disabled. |
 | `hb doctor runtime` | Checks the runtime and requests a start if unhealthy. |
-| `hb doctor dns` | Checks the three TCP targets above. On failure it requests a runtime start and retries once. |
+| `hb doctor dns` | Checks the three TCP targets above. On failure it requests a runtime start and retries once if that request succeeds. |
 | `hb doctor host` | Checks `host.container.internal` and can request administrator access to restore it. Explicit checks report an error if exposure is disabled. |
 | `hb doctor host 8080` | The same, and also checks the builder can connect to port 8080 on your Mac. |
 

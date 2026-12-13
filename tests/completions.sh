@@ -32,19 +32,22 @@ zsh_candidates() {
 }
 
 zsh_candidates docto | grep -Fx doctor
-[ "$(zsh_candidates help '')" = "$(printf 'builder\ndoctor')" ]
 
 fish_candidates() {
   # shellcheck disable=SC2016
   fish -N -c 'source assets/completions/hb.fish; complete -C "hb $argv"' "$*"
 }
 if fish_candidates builder status '' | grep -Eq '^(boot|idle|readiness)$'; then exit 1; fi
+if fish_candidates builder ssh help '' | grep -Eq '^(builder|doctor|logs)$'; then exit 1; fi
 
 for shell in bash zsh fish; do
   top=$("${shell}_candidates" '')
   builder=$("${shell}_candidates" builder '')
   logs=$("${shell}_candidates" builder logs '')
   for name in builder doctor; do grep -Fxq "$name" <<< "$top"; done
+  [ "$("${shell}_candidates" help '' | sort)" = "$(printf 'builder\ndoctor')" ]
+  "${shell}_candidates" builder help '' | grep -Fxq logs
+  "${shell}_candidates" doctor help '' | grep -Fxq dns
   for name in status logs test repair reset gc inspect ssh; do grep -Fxq "$name" <<< "$builder"; done
   for name in boot idle readiness; do
     grep -Fxq "$name" <<< "$logs"

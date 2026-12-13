@@ -19,9 +19,14 @@ services.container-builder = {
 };
 ```
 
-Changes to `cpus`, `memory` and `homeMount` take effect after the machine
-stops and boots again. Let it shut down when idle, or stop it when no builds
-are running with `~/.local/state/hb/stop-container.sh`.
+To apply changes to `cpus`, `memory` or `homeMount`, let the machine shut down
+when idle or run `stop-container.sh` from your configured `workingDirectory`
+when no builds are running. The default is `~/.local/state/hb/stop-container.sh`.
+
+On the next start, HexBox briefly boots the machine with its **previous**
+settings to verify the disk. This includes any writable home mount, even if
+you have switched to `none`. HexBox then stops the verified guest, applies
+the settings and boots it again.
 
 `cpus` and `memory` size the builder machine. The 1 GB default is enough for
 small packages, but compilers and linkers run out of memory quickly, so most

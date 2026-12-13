@@ -75,15 +75,17 @@ hb doctor dns
 ```
 
 It checks TCP port 443 on Google, GitHub and the Nix cache. If any check fails
-it requests a runtime start and retries once. Check the individual results and
-your Mac's network, VPN or proxy settings.
+it requests a runtime start. It retries the checks once if that request
+succeeds. Check the individual results and your Mac's network, VPN or proxy
+settings.
 
 ## Builds fail because `pasta` can't open `/dev/net/tun`
 
 Sandboxed builds use `pasta` for networking, which needs `/dev/net/tun`. The
 builder attempts setup on boot. Repair can reuse a running guest. When no
-jobs are running, stop it with `~/.local/state/hb/stop-container.sh`, then
-run `hb builder repair` and check from inside:
+jobs are running, run `stop-container.sh` from your `workingDirectory`
+(`~/.local/state/hb/stop-container.sh` by default). Then run
+`hb builder repair` and check from inside the guest.
 
 ```bash
 hb builder ssh getent group nixbld

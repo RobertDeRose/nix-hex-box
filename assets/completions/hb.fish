@@ -3,9 +3,19 @@ complete -c hb -f
 
 set -l builder 'status logs test repair reset gc inspect ssh'
 set -l doctor 'runtime dns host'
-complete -c hb -n 'not __fish_seen_subcommand_from builder doctor help' -a 'builder doctor help'
-complete -c hb -n "__fish_seen_subcommand_from builder; and not __fish_seen_subcommand_from $builder help" -a "$builder help"
-complete -c hb -n "__fish_seen_subcommand_from doctor; and not __fish_seen_subcommand_from $doctor help" -a "$doctor help"
+
+# Match the entire command prefix, so an SSH argument like "help" is ignored.
+function __hb_at
+    set -l words (commandline -opc)
+    test (count $words) -eq (math (count $argv) + 1); and test "$words[2..]" = "$argv"
+end
+
+complete -c hb -n __hb_at -a 'builder doctor help'
+complete -c hb -n '__hb_at builder' -a "$builder help"
+complete -c hb -n '__hb_at doctor' -a "$doctor help"
+complete -c hb -n '__hb_at help' -a 'builder doctor'
+complete -c hb -n '__hb_at builder help' -a "$builder"
+complete -c hb -n '__hb_at doctor help' -a "$doctor"
 
 # Match the command position so remote SSH arguments cannot enable log flags.
 function __hb_builder_logs
