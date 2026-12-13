@@ -41,6 +41,10 @@ cat > "$container_bin" << 'EOF'
 set -eu
 cd "$fixture"
 echo "$*" >> log
+start_instance() {
+  echo running > machine
+  echo "$machine_name-$$" > instance
+}
 case "$1 $2" in
   "system status" | "system stop" | "machine set") ;;
   "system start")
@@ -57,7 +61,7 @@ case "$1 $2" in
       ambiguous) printf '%s\n' '{"status":"running"}' '{"status":"stopped"}' ;;
       timeout) exit 124 ;;
       starting) echo '{"status":"starting"}' ;;
-      *) printf '[{"id":"%s","status":"%s"}]\n' "$3" "$(cat machine)" ;;
+      *) printf '[{"id":"%s","status":"%s","containerId":"%s"}]\n' "$3" "$(cat machine)" "$(cat instance)" ;;
     esac ;;
   "machine create")
     [ "$(cat machine)" = missing ] || exit 2
@@ -65,13 +69,31 @@ case "$1 $2" in
       touch creating
       while [ -f hold ]; do sleep 0.05; done
     fi
-    echo running > machine
+    start_instance
     rm -f disk-id
     echo initial > version
     if [ -f late-success ]; then exit 1; fi ;;
   "machine stop")
     echo stopped > machine
     rm -f stale ;;
+  "stop "*)
+    [ "$2" = "$(cat instance)" ] || exit 1
+    echo stopped > machine ;;
+  "exec --user")
+    shift 3
+    if [ "$1" = -i ]; then
+      [ "$2" = "$(cat instance)" ] && [ ! -f fail-enroll ] || exit 1
+      shift 5
+      exec /bin/sh -s "$fixture/disk-id" "$@"
+    fi
+    [ "$1" = "$(cat instance)" ] || exit 1
+    if [ -f swap-on-read ]; then echo "$machine_name-replacement" > instance; fi
+    case "$3" in
+      *ssh_host_ed25519_key.pub) cat guest-key ;;
+      *machine-id) cat disk-id ;;
+      *boot_id) cat instance ;;
+      *) exit 3 ;;
+    esac ;;
   "machine rm")
     if [ -f busy ]; then rm busy; exit 1; fi
     if [ -f cannot-remove ]; then exit 2; fi
@@ -80,7 +102,7 @@ case "$1 $2" in
   "machine run")
     [ ! -f stale ] || exit 1
     if [ "$(cat machine)" = stopped ]; then
-      echo running > machine
+      start_instance
       if [ -f delayed ] && [ "$7" = true ]; then
         rm -f delayed live
         (sleep 0.4; cp version live) </dev/null >/dev/null 2>&1 &
@@ -89,10 +111,9 @@ case "$1 $2" in
       fi
     fi
     case "$*" in
-      *ssh_host_ed25519_key.pub) cat guest-key ;;
-      *machine-id*)
-        shift 9
-        exec /bin/sh -s "$fixture/disk-id" "$@" ;;
+      *boot_id)
+        cat instance
+        if [ -f swap-after-boot ]; then echo "$machine_name-replacement" > instance; fi ;;
       *bootstrap-version*)
         [ ! -f transport-failure ] || exit 8
         shift 9
@@ -131,6 +152,14 @@ lifecycle
 grep -Fxq 'machine create example/builder:latest --name nix-builder --cpus 4 --memory 8G --home-mount none' "$log"
 [ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
 [ "$(cat "$tmp/live")" = "$bootstrap_version" ]
+
+# An instance lookup must never fall back to the reusable machine name.
+mv "$tmp/instance" "$tmp/boot"
+for identity in '' "$machine_name" unrelated-container; do
+  echo "$identity" > "$tmp/instance"
+  if "$machine_status" --instance; then exit 1; fi
+done
+mv "$tmp/boot" "$tmp/instance"
 
 # Old CLI invocations cannot undo a newly activated configuration.
 : > "$log"
@@ -230,6 +259,21 @@ machine_generation=$(printf '%064d' 2) expect_failure
 reject_command 'machine set'
 reject_command 'machine stop'
 reject_command 'machine rm'
+reject_command 'stop nix-builder-'
+# Only the backing container booted for inspection can be stopped on failure.
+echo stopped > "$tmp/machine"
+expect_failure
+[ "$(cat "$tmp/machine")" = stopped ]
+grep -Fxq "stop $(cat "$tmp/instance")" "$log"
+for swap in swap-after-boot swap-on-read; do
+  echo stopped > "$tmp/machine"
+  touch "$tmp/$swap"
+  expect_failure
+  [ "$(cat "$tmp/machine")" = running ]
+  reject_command 'stop nix-builder-replacement'
+  reject_command 'machine stop'
+  rm "$tmp/$swap"
+done
 mv "$tmp/original-id" "$tmp/disk-id"
 
 # Neither a failed pull nor a failed custom build can tear down a working disk.
@@ -286,7 +330,8 @@ rm "$tmp/late-success"
 touch "$tmp/interrupt"
 expect_failure
 rm "$tmp/interrupt"
-[ "$(cat "$record")" = "pending $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
+grep -Fq " $(cat "$tmp/disk-id") $machine_generation $machine_name" "$record"
+grep -q '^pending:' "$record"
 machine_action=start
 : > "$log"
 machine_generation=$(printf '%064d' 9) expect_failure
@@ -305,16 +350,40 @@ grep -Fxq bootstrap "$log"
 mkdir "$tmp/bin"
 cat > "$tmp/bin/mv" << 'EOF'
 #!/bin/sh
-if [ "$3" = machine-generation ] && grep -q '^ready ' "$2"; then exit 1; fi
+if [ "$3" = machine-generation ] && grep -q "^${fail_phase:-ready} " "$2"; then exit 1; fi
 exec /bin/mv "$@"
 EOF
 chmod +x "$tmp/bin/mv"
 PATH="$tmp/bin:$PATH" machine_action=reset expect_failure
-grep -q '^pending ' "$record"
+grep -q '^pending:' "$record"
 : > "$log"
 lifecycle
 grep -q '^ready ' "$record"
 reject_command 'machine rm'
+reject_command 'machine create'
+
+# Reserve a disk ID before creation, then retry enrollment on that boot alone.
+echo missing > "$tmp/machine"
+: > "$log"
+PATH="$tmp/bin:$PATH" fail_phase=pending expect_failure
+reject_command 'machine create'
+PATH="$tmp/bin:$PATH" fail_phase='pending:.*' lifecycle
+grep -q '^ready ' "$record"
+echo missing > "$tmp/machine"
+touch "$tmp/fail-enroll"
+expect_failure
+rm "$tmp/fail-enroll"
+grep -q "^pending:$(cat "$tmp/instance") " "$record"
+mv "$tmp/instance" "$tmp/first-boot"
+echo nix-builder-other > "$tmp/instance"
+: > "$log"
+expect_failure
+reject_command 'exec --user 0:0 -i'
+reject_command 'bootstrap'
+reject_command 'machine rm'
+mv "$tmp/first-boot" "$tmp/instance"
+lifecycle
+grep -q '^ready ' "$record"
 reject_command 'machine create'
 
 # A replacement during service recovery invalidates the removal retry.

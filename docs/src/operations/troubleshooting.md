@@ -98,10 +98,11 @@ once overload the builder. Set `maxJobs` to 1 or 2; see
 
 ## Startup cannot verify the machine
 
-If initial setup failed after HexBox recorded the new disk, fix the reported
-error and retry `hb builder repair` with the same image. A failed create
-command can leave a machine whose ownership HexBox cannot establish.
-You can inspect that machine with `hb builder inspect`.
+If initial setup failed, fix the reported error and run `hb builder repair`
+with the same image **before stopping the guest**. Until the disk ID is in
+place, HexBox can only retry on the original running container. If creation
+failed or the guest restarted before HexBox could record its identity,
+inspect it with `hb builder inspect`.
 
 Check `containerName` and `workingDirectory`. Restore the original state directory
 or its matching `machine-generation` file from backup. If a different machine

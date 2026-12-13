@@ -46,8 +46,10 @@ Context file changes require a version bump.
   image must be available before removal. Both operations delete guest-local
   store contents.
 - Guest setup changes restart the same disk after bootstrap to reload init
-  and the watchdog. Pending records allow resuming setup on the same disk
-  and image. Legacy migration verifies the image, host public key and name.
+  and the watchdog. A pending record reserves the disk ID before creation.
+  The original boot can retry enrollment. Later boots need the matching
+  disk ID and image. Legacy migration verifies the image, host public key
+  and name.
 - SSH access uses `ProxyCommand ~/.local/state/hb/proxy.sh`.
 - The proxy uses `container machine run --root -i ... socat STDIO TCP:127.0.0.1:<containerPort>`,
   so it starts the machine on demand, closes cleanly when SSH finishes, and does

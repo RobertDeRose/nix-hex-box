@@ -62,10 +62,13 @@ boot_machine() {
 # Returns:
 #   0 only after a successful removal or confirmed absence.
 remove_machine() {
-  local attempt output state
+  local attempt output state instance
   for attempt in 1 2; do
     # The name may have been reused while pulling or restarting the service.
-    if [ -n "$1" ]; then verify_disk "$1"; fi
+    if [ -n "$1" ]; then
+      state=$("$machine_status")
+      verify_guest "$state" "$1"
+    fi
     echo "hexbox: replacing $machine_name and deleting its guest-local /nix store" >&2
     "$timeout_bin" 30 "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
     if output=$("$timeout_bin" 60 "$container_bin" machine rm "$machine_name" 2>&1); then
@@ -119,8 +122,8 @@ create_machine() {
       if state=$("$machine_status") && [ "$state" != missing ]; then
         return 1
       fi
-      restart_container_system
-      state=$("$machine_status")
+      restart_container_system || return 1
+      state=$("$machine_status") || return 1
       [ "$state" = missing ] || return 1
     fi
   done
@@ -175,66 +178,79 @@ bootstrap_and_boot() {
   active_version "$bootstrap_version"
 }
 
-# Verify a disk before applying settings, resuming setup or removing it.
+# Read identity from one backing container. If inspection booted a foreign
+# guest, stop only that boot, even if the machine name has since been reused.
 # Arguments:
-#   The disk ID previously saved by this installation.
+#   Initial state and expected disk ID (empty for legacy migration).
+# Outputs:
+#   Sets instance in the caller for enrollment of a verified legacy guest.
 # Returns:
-#   Nonzero for an unknown disk or an unreadable marker.
-verify_disk() {
-  local actual
-  if ! actual=$(
-    guest_script /nix/var/hexbox/machine-id << 'GUEST'
-cat "$1"
-GUEST
-  ) || [ "$actual" != "$1" ]; then
-    echo "hexbox: cannot verify disk identity for $machine_name. Check the machine name and state directory." >&2
-    return 1
+#   Nonzero on a missing marker, mismatch or failed inspection.
+verify_guest() {
+  local path=machine-id expected=$2 actual boot_id='' boot_path=/proc/sys/kernel/random/boot_id
+  if [ -z "$expected" ]; then
+    # Legacy host key comments also bind the disk to its original name.
+    path=ssh_host_ed25519_key.pub
+    expected=$(cut -d ' ' -f 1-2 ssh_host_ed25519_key.pub)
+    [ -n "$expected" ] || return 1
+    expected="$expected $machine_name-host"
   fi
+  if [ "$1" = stopped ]; then
+    # The name can change hands between machine run and machine inspect.
+    # Without a Linux boot ID we cannot safely undo this particular start.
+    boot_id=$(
+      guest_script "$boot_path" << 'GUEST'
+cat "$1" 2>/dev/null || true
+GUEST
+    )
+  fi
+  instance=$("$machine_status" --instance)
+  if actual=$("$timeout_bin" 60 "$container_bin" exec --user 0:0 "$instance" \
+    /bin/cat "/nix/var/hexbox/$path" < /dev/null) && [ "$actual" = "$expected" ]; then
+    return 0
+  fi
+  echo "hexbox: cannot verify disk identity for $machine_name. Check the machine name and state directory." >&2
+  if [ -n "$boot_id" ] &&
+    actual=$("$timeout_bin" 10 "$container_bin" exec --user 0:0 "$instance" /bin/cat "$boot_path") &&
+    [ "$actual" = "$boot_id" ]; then
+    "$timeout_bin" 30 "$container_bin" stop "$instance" > /dev/null ||
+      echo "hexbox: could not stop the inspected container $instance" >&2
+  fi
+  return 1
 }
 
-# Assign a fresh ID to each newly created disk or verified legacy guest.
-# A custom image may already contain a marker from another installation.
-# Outputs:
-#   The guest's persistent, randomly assigned disk ID.
+# Generate a new ID even if a custom image shipped with a disk marker.
+new_disk_id() {
+  od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
+}
+
+# Install the reserved ID only on the boot that proved ownership.
+# Arguments:
+#   Backing container ID and the random ID reserved for its disk.
 enroll_disk() {
-  local id
-  id=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
-  [[ $id =~ ^[0-9a-f]{32}$ ]] || return 1
-  guest_script /nix/var/hexbox/machine-id "$id" << 'GUEST'
+  [[ $2 =~ ^[0-9a-f]{32}$ ]] || return 1
+  "$timeout_bin" 60 "$container_bin" exec --user 0:0 -i "$1" /bin/sh -s \
+    /nix/var/hexbox/machine-id "$2" << 'GUEST'
 set -eu
 mkdir -p "${1%/*}"
 printf '%s\n' "$2" > "$1.tmp"
 mv -f "$1.tmp" "$1"
-cat "$1"
+test "$(cat "$1")" = "$2"
 GUEST
 }
 
 # Write one complete record. A pending record can only resume the same setup.
 # Arguments:
-#   Phase (pending or ready) and disk ID.
+#   Phase (pending, pending with a boot ID, or ready) and disk ID.
 # Globals:
 #   machine_generation, machine_name
 write_record() {
   local tmp
   [[ $2 =~ ^[0-9a-f]{32}$ ]] || return 1
-  tmp=$(mktemp ./machine-generation.XXXXXXXX)
-  printf '%s %s %s %s\n' "$1" "$2" "$machine_generation" "$machine_name" > "$tmp"
-  mv -f "$tmp" machine-generation
-}
-
-# Legacy images installed a copy of the per-builder host public key with
-# the original machine name in the comment. Never migrate on the hash alone.
-# Globals:
-#   machine_name, timeout_bin, container_bin
-# Returns:
-#   Nonzero unless the guest belongs to this state directory and name.
-verify_legacy_disk() {
-  local expected installed
-  expected=$(cut -d ' ' -f 1-2 ssh_host_ed25519_key.pub)
-  installed=$("$timeout_bin" 60 "$container_bin" machine run --root -i -n "$machine_name" \
-    /bin/cat /nix/var/hexbox/ssh_host_ed25519_key.pub < /dev/null)
-  if [ -z "$expected" ] || [ "$installed" != "$expected $machine_name-host" ]; then
-    echo "hexbox: legacy host identity does not match $machine_name. Restore its original configuration." >&2
+  tmp=$(mktemp ./machine-generation.XXXXXXXX) || return 1
+  if ! printf '%s %s %s %s\n' "$1" "$2" "$machine_generation" "$machine_name" > "$tmp" ||
+    ! mv -f "$tmp" machine-generation; then
+    rm -f "$tmp"
     return 1
   fi
 }
@@ -243,7 +259,7 @@ verify_legacy_disk() {
 # Globals:
 #   machine_generation, machine_name
 # Outputs:
-#   Sets action and disk_id in reconcile_machine.
+#   Sets action, disk_id and any enrollment boot ID in reconcile_machine.
 # Returns:
 #   Nonzero for missing, foreign, malformed or incompatible records.
 read_record() {
@@ -260,8 +276,9 @@ read_record() {
         action=keep
         if [ "$generation" != "$machine_generation" ]; then action=replace; fi
         return
-      elif [ "$phase" = pending ] && [ "$generation" = "$machine_generation" ]; then
+      elif [[ $phase == pending || $phase == pending:?* ]] && [ "$generation" = "$machine_generation" ]; then
         action=resume
+        if [[ $phase == pending:* ]]; then enrollment=${phase#pending:}; fi
         return
       fi
     fi
@@ -279,7 +296,7 @@ read_record() {
 # Returns:
 #   Exits on an uncertain inspection or failed transition.
 reconcile_machine() {
-  local state action current_version disk_id=
+  local state action current_version disk_id='' instance='' enrollment=''
   if ! "$timeout_bin" 5 "$container_bin" system status > /dev/null 2>&1; then
     "$timeout_bin" 60 "$container_bin" system start --enable-kernel-install > /dev/null
   fi
@@ -305,22 +322,34 @@ reconcile_machine() {
     if [ "$action" = replace ]; then
       remove_machine "$disk_id"
     fi
-    # A partial replacement must not inherit authority from the old disk.
-    rm -f machine-generation
-    create_machine
-    disk_id=$(enroll_disk)
+    # Reserve the ID before creation. A failed first write cannot strand a
+    # new guest, and a pending ID can never authorize removal.
+    disk_id=$(new_disk_id)
     write_record pending "$disk_id"
+    if ! create_machine; then
+      rm -f machine-generation
+      return 1
+    fi
+    instance=$("$machine_status" --instance)
+    # Keep the reservation if the additional boot proof cannot be saved.
+    # Successful enrollment still makes the reserved ID verifiable.
+    write_record "pending:$instance" "$disk_id" ||
+      echo "hexbox: could not save boot identity, recovery will require the disk marker" >&2
+    enroll_disk "$instance" "$disk_id"
     bootstrap_and_boot
   elif [ "$action" = resume ]; then
-    verify_disk "$disk_id"
+    if [ -n "$enrollment" ] && [ "$state" = running ] && [ "$("$machine_status" --instance)" = "$enrollment" ]; then
+      enroll_disk "$enrollment" "$disk_id"
+    else
+      verify_guest "$state" "$disk_id"
+    fi
     bootstrap_and_boot
   else
+    if [ "$state" = running ] && [ "$action" = keep ]; then boot_machine; fi
+    verify_guest "$state" "$disk_id"
     if [ "$action" = migrate ]; then
-      verify_legacy_disk
-      disk_id=$(enroll_disk)
-    else
-      boot_machine
-      verify_disk "$disk_id"
+      disk_id=$(new_disk_id)
+      enroll_disk "$instance" "$disk_id"
     fi
     # Identity inspection boots a stopped guest. Restore its prior state so
     # machine set takes effect on the intended boot.

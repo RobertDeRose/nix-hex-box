@@ -43,12 +43,16 @@ even after a change of `workingDirectory`. Retry with the installed `hb`.
 HexBox pulls or builds the replacement before removing the existing machine.
 A failed pull or build leaves the disk intact. Before each automatic removal
 attempt, it checks a random ID stored on the disk against `machine-generation`
-on your Mac. Inspecting the disk can boot a stopped machine.
+on your Mac. Inspecting the disk can boot a stopped machine. If the disk
+check fails, HexBox stops that guest only if it can still confirm the same
+boot. It leaves a previously running guest alone.
 
-A new disk gets a pending record before setup starts. If setup or the final
-record update fails, restore the missing prerequisites and run
-`hb builder repair`. A pending record allows setup to resume on that same disk
-and image only. Automatic replacement requires a ready record.
+HexBox reserves a disk ID before creating a machine. Once creation succeeds,
+it records the running container ID and writes the disk ID to the guest. If
+that write fails, `hb builder repair` can retry it during the same boot.
+After a restart, repair requires the matching disk ID. A pending record
+allows setup to resume only for the original image. Automatic replacement
+requires a ready record.
 
 If a record is missing, unreadable or unrelated, startup stops. Restore the
 matching state directory or return to the original `workingDirectory`.
