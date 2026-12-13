@@ -22,6 +22,10 @@ if ! command -v getent > /dev/null 2>&1; then
 fi
 
 mkdir -p /etc/hexbox /etc/nix /etc/ssh /etc/sudoers.d /nix/var/hexbox /run/sshd /usr/local/bin /var/log
+# SSH and user configuration change before the boot policy. A failed update
+# must force setup even when the next request rolls back to the old version.
+: > /nix/var/hexbox/setup-incomplete
+rm -f /nix/var/hexbox/bootstrap-version
 if ! getent group "$ssh_user" > /dev/null 2>&1; then
   if command -v addgroup > /dev/null 2>&1; then
     addgroup "$ssh_user"
@@ -135,5 +139,5 @@ set -eu
 exec /nix/var/hexbox/image-init "$@"
 INIT
 chmod 0755 "$tmp"
-rm -f /nix/var/hexbox/bootstrap-version
 mv -f "$tmp" /sbin/init
+rm -f /nix/var/hexbox/bootstrap-version /nix/var/hexbox/setup-incomplete

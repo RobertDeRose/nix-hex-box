@@ -24,7 +24,7 @@ SH
 chmod +x /tmp/bin/mv
 export PATH="/tmp/bin:$PATH"
 bootstrap() {
-  /bin/sh -s ZHVtbXk= ZHVtbXk= "$watchdog" "$2" "$1" "$prepare" builder 2222 "$3" < /tmp/bootstrap
+  /bin/sh -s ZHVtbXk= ZHVtbXk= "$watchdog" "$2" "$1" "$prepare" builder "${4:-2222}" "$3" < /tmp/bootstrap
 }
 if FAIL_AT=/sbin/init bootstrap true 300 A; then exit 1; else test "$?" = 42; fi
 cmp /tmp/original /sbin/init
@@ -37,14 +37,23 @@ check_boot() {
   test "$(cat /tmp/result)" = started
   test "$(cat /etc/hexbox/idle-enable)" = "$1"
   test "$(cat /etc/hexbox/idle-timeout-seconds)" = "$2"
-  test "$(cat /nix/var/hexbox/bootstrap-version)" = "$3"
+  if [ "$3" = incomplete ]; then
+    test ! -e /nix/var/hexbox/bootstrap-version
+  else
+    test "$(cat /nix/var/hexbox/bootstrap-version)" = "$3"
+    grep -qx "Port ${4:-2222}" /etc/ssh/sshd_config
+  fi
 }
 bootstrap true 300 A
 check_boot true 300 A
-if FAIL_AT=/etc/hexbox/boot-policy bootstrap false 120 B; then exit 1; else test "$?" = 42; fi
-check_boot true 300 A
-bootstrap false 120 B
+if FAIL_AT=/etc/hexbox/boot-policy bootstrap false 120 B 2223; then exit 1; else test "$?" = 42; fi
+grep -qx 'Port 2223' /etc/ssh/sshd_config
 test ! -e /nix/var/hexbox/bootstrap-version
-check_boot false 120 B
+check_boot true 300 incomplete
+bootstrap true 300 A
+check_boot true 300 A
+bootstrap false 120 B 2223
+test ! -e /nix/var/hexbox/bootstrap-version
+check_boot false 120 B 2223
 echo 'guest bootstrap tests passed'
 GUEST

@@ -63,8 +63,9 @@ boots with the new settings. The store survives. HexBox publishes the idle
 flag, timeout and version together. It installs the init wrapper only after
 its dependencies are ready. On boot, the wrapper applies that policy before
 starting the image services. Startup waits for the requested version after
-setup. A missing version on a verified disk triggers setup again. A failed
-connection still stops repair.
+setup. A missing version or an interrupted SSH update on a verified disk
+triggers setup again, even after a rollback to the previous port or user.
+A failed connection still stops repair.
 
 ## Starting and stopping
 

@@ -147,7 +147,8 @@ set -eu
 remaining=30
 while true; do
   version=
-  if [ -e "$1" ]; then version=$(cat "$1"); fi
+  # An older init can still publish its version during an interrupted upgrade.
+  if [ ! -e /nix/var/hexbox/setup-incomplete ] && [ -e "$1" ]; then version=$(cat "$1"); fi
   if [ "$#" = 1 ]; then printf '%s\n' "$version"; exit 0; fi
   if [ "$version" = "$2" ]; then exit 0; fi
   if [ "$remaining" = 0 ]; then

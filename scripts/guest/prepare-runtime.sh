@@ -57,6 +57,10 @@ fi
 # last, before the wrapper starts the saved image init.
 printf '%s\n' "$timeout_seconds" > /etc/hexbox/idle-timeout-seconds
 printf '%s\n' "$idle_enable" > /etc/hexbox/idle-enable
+if [ -e /nix/var/hexbox/setup-incomplete ]; then
+  rm -f /nix/var/hexbox/bootstrap-version
+  exit 0
+fi
 tmp=$(mktemp /nix/var/hexbox/bootstrap-version.XXXXXXXX)
 printf '%s\n' "$bootstrap_version" > "$tmp"
 mv -f "$tmp" /nix/var/hexbox/bootstrap-version
