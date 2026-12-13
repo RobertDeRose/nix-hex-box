@@ -62,8 +62,9 @@ the [custom image requirements](../getting-started/configuration.md#custom-image
 `hb doctor runtime` and `hb builder repair` check service status. If it
 fails, they request `container system start --enable-kernel-install`. A healthy
 status skips that request. If the service is still stuck, stop it and start
-it again when other workloads can be interrupted. Machine recovery may also
-restart the service when inspection or removal fails.
+it again when other workloads can be interrupted. If machine inspection
+fails, startup retries once and reports the error without restarting the
+service. Recovery from a failed creation or removal can restart the service.
 
 ## Downloads from cache.nixos.org fail
 

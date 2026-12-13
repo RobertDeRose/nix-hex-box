@@ -46,7 +46,7 @@ check_boot() {
   if [ "$3" = incomplete ]; then
     test ! -e /nix/var/hexbox/bootstrap-version
   else
-    test "$(cat /nix/var/hexbox/bootstrap-version)" = "$3"
+    test "$(cat /nix/var/hexbox/bootstrap-version)" = "$3 $(cat /proc/sys/kernel/random/boot_id)"
     grep -qx "Port ${4:-2222}" /etc/ssh/sshd_config
   fi
 }
@@ -93,7 +93,7 @@ timeout 5 /bin/sh -c 'until [ -f /tmp/paused ]; do sleep 0.05; done'
 bootstrap true 300 A
 touch /tmp/resume
 wait "$init"
-test "$(cat /nix/var/hexbox/bootstrap-version)" = A
+test "$(cat /nix/var/hexbox/bootstrap-version)" = "A $(cat /proc/sys/kernel/random/boot_id)"
 test "$(cat /etc/hexbox/idle-enable)" = true
 test "$(cat /etc/hexbox/idle-timeout-seconds)" = 300
 grep -qx 'Port 2222' /etc/ssh/sshd_config

@@ -10,6 +10,7 @@ export machine_name=nix-builder machine_action=start image_tag=example/builder:l
 export image_context="$tmp" image_containerfile="" bootstrap_machine="$tmp/bootstrap"
 export machine_create_cpus=4 machine_create_memory=8G machine_create_home_mount=none
 export machine_boot_retry_delay_seconds=0 bootstrap_version=enabled-300
+export machine_inspection_retry_delay_seconds=0
 export machine_generation
 machine_generation=$(printf '%064d' 1)
 export timeout_bin=timeout jq_bin=jq flock_bin=flock
@@ -36,6 +37,8 @@ set -eu
 "$container_bin" machine run --root -i -n "$machine_name" preflight
 echo bootstrap >> "$fixture/log"
 echo "$bootstrap_version" > "$fixture/version"
+# A delayed init may publish on the interim boot, just before it stops.
+if [ -f "$fixture/delayed" ]; then echo "$bootstrap_version $(cat "$fixture/boot-id")" > "$fixture/live"; fi
 [ ! -f "$fixture/interrupt" ]
 EOF
 cat > "$container_bin" << 'EOF'
@@ -52,9 +55,12 @@ case "$1 $2" in
   "system status" | "system stop" | "machine set") ;;
   "system start") [ ! -f restart-failure ] ;;
   "image pull") [ ! -f pull-failure ] ;;
+  "image tag") [ ! -f tag-failure ] && echo "$4" > tag ;;
+  "image delete") [ "$3" = "$(cat tag)" ] && rm tag ;;
   "image inspect") [ "$3" = example/builder:latest ] || [ -f cached ] ;;
   "build --pull") [ ! -f build-failure ] ;;
   "machine inspect")
+    if [ -f slow ]; then rm slow; exit 124; fi
     case "$(cat machine)" in
       missing) echo "Error: notFound: container machine with ID $3 not found" >&2; exit 1 ;;
       unavailable) echo "service not found" >&2; exit 1 ;;
@@ -62,7 +68,7 @@ case "$1 $2" in
       ambiguous) printf '%s\n' '{"status":"running"}' '{"status":"stopped"}' ;;
       timeout) exit 124 ;;
       starting) echo '{"status":"starting"}' ;;
-      *) printf '[{"id":"%s","status":"%s","containerId":"%s"}]\n' "$3" "$(cat machine)" "$(cat instance)" ;;
+      *) printf '[{"id":"%s","status":"%s","containerId":"%s","image":{"reference":"%s"}}]\n' "$3" "$(cat machine)" "$(cat instance)" "$(cat image-ref)" ;;
     esac ;;
   "machine create")
     [ "$(cat machine)" = missing ] || exit 2
@@ -71,6 +77,11 @@ case "$1 $2" in
       while [ -f hold ]; do sleep 0.05; done
     fi
     start_instance
+    echo "$3" > image-ref
+    if [ -f replaced ]; then
+      echo example/builder:latest > image-ref
+      echo "$machine_name-other" > instance
+    fi
     rm -f disk-id
     echo initial > version
     if [ -f late-success ]; then exit 1; fi ;;
@@ -106,23 +117,22 @@ case "$1 $2" in
     if [ "$(cat machine)" = stopped ]; then
       start_instance
       if [ -f delayed ] && [ "$7" = true ]; then
-        rm -f delayed live
-        (sleep 0.4; cp version live) </dev/null >/dev/null 2>&1 &
+        rm delayed
+        (sleep 0.4; echo "$(cat version) $(cat boot-id)" > live) </dev/null >/dev/null 2>&1 &
       else
-        cp version live
+        echo "$(cat version) $(cat boot-id)" > live
       fi
     fi
     case "$*" in
-      *boot_id)
-        cat boot-id
+      *bootstrap-version*)
+        [ ! -f transport-failure ] || exit 8
+        shift 10
+        exec /bin/sh -s live boot-id "$@" ;;
+      */bin/sh\ -s)
         if [ -f swap-after-boot ]; then
           echo "$machine_name-replacement" > instance
           echo replacement-boot > boot-id
         fi ;;
-      *bootstrap-version*)
-        [ ! -f transport-failure ] || exit 8
-        shift 9
-        exec /bin/sh -s live "$@" ;;
       *true | *preflight) ;;
       *) exit 3 ;;
     esac ;;
@@ -154,9 +164,16 @@ reject_command() {
 echo missing > "$tmp/machine"
 touch "$tmp/delayed"
 lifecycle
-grep -Fxq 'machine create example/builder:latest --name nix-builder --cpus 4 --memory 8G --home-mount none' "$log"
+grep -Fxq "machine create localhost/hexbox-machine:$(cat "$tmp/disk-id") --name nix-builder --cpus 4 --memory 8G --home-mount none" "$log"
+[ ! -e "$tmp/tag" ]
 [ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
-[ "$(cat "$tmp/live")" = "$bootstrap_version" ]
+[ "$(cat "$tmp/live")" = "$bootstrap_version $(cat "$tmp/boot-id")" ]
+
+# One transient inspection timeout does not justify stopping the whole service.
+: > "$log"
+touch "$tmp/slow"
+lifecycle
+reject_command 'system stop'
 
 # An instance lookup must never fall back to the reusable machine name.
 mv "$tmp/instance" "$tmp/boot"
@@ -197,6 +214,7 @@ done
 reject_command 'machine rm'
 reject_command 'machine create'
 reject_command 'machine stop'
+reject_command 'system stop'
 
 # A legacy record is tied to the old machine by the installed host public key.
 echo running > "$tmp/machine"
@@ -236,7 +254,7 @@ reject_command '/sbin/init'
 for policy in disabled enabled-300 enabled-600; do
   : > "$log"
   bootstrap_version="$policy" lifecycle
-  [ "$(cat "$tmp/live")" = "$policy" ]
+  [ "$(cat "$tmp/live")" = "$policy $(cat "$tmp/boot-id")" ]
   [ "$(grep -c '^stop nix-builder-' "$log")" -eq 2 ]
   reject_command 'machine rm'
 done
@@ -244,17 +262,17 @@ done
 # A staged policy must not hide a failure between bootstrap and restart.
 touch "$tmp/interrupt"
 expect_failure
-[ "$(cat "$tmp/live")" = enabled-600 ]
+[ "$(cat "$tmp/live")" = "enabled-600 $(cat "$tmp/boot-id")" ]
 rm "$tmp/interrupt"
 lifecycle
-[ "$(cat "$tmp/live")" = "$bootstrap_version" ]
+[ "$(cat "$tmp/live")" = "$bootstrap_version $(cat "$tmp/boot-id")" ]
 
 # A reachable guest can repair a missing marker. Transport errors are fatal.
 : > "$log"
 rm "$tmp/live"
 lifecycle
 grep -Fxq bootstrap "$log"
-[ "$(cat "$tmp/live")" = "$bootstrap_version" ]
+[ "$(cat "$tmp/live")" = "$bootstrap_version $(cat "$tmp/boot-id")" ]
 reject_command 'machine rm'
 : > "$log"
 touch "$tmp/transport-failure"
@@ -273,11 +291,11 @@ reject_command 'machine set'
 reject_command 'machine stop'
 reject_command 'machine rm'
 reject_command 'stop nix-builder-'
-# Only the backing container booted for inspection can be stopped on failure.
+# A concurrent client might have started the stopped guest before inspection.
 echo stopped > "$tmp/machine"
 expect_failure
-[ "$(cat "$tmp/machine")" = stopped ]
-grep -Fxq "stop $(cat "$tmp/instance")" "$log"
+[ "$(cat "$tmp/machine")" = running ]
+reject_command 'stop '
 for swap in swap-after-boot swap-on-read; do
   : > "$log"
   echo stopped > "$tmp/machine"
@@ -311,14 +329,19 @@ grep -Fq 'build --pull' "$log"
 reject_command 'machine rm'
 reject_command 'machine stop'
 rm "$tmp/pull-failure" "$tmp/build-failure"
+touch "$tmp/tag-failure"
+expect_failure
+reject_command 'machine rm'
+rm "$tmp/tag-failure"
 : > "$log"
 image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe lifecycle
 grep -Fq "build --pull --progress plain -f recipe -t localhost/hexbox-builder:$machine_generation" "$log"
-grep -Fq "machine create localhost/hexbox-builder:$machine_generation" "$log"
+grep -Fq "image tag localhost/hexbox-builder:$machine_generation localhost/hexbox-machine:" "$log"
 touch "$tmp/cached"
 : > "$log"
 machine_action=reset image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe lifecycle
-grep -Fq "machine create localhost/hexbox-builder:$machine_generation" "$log"
+grep -Fq "image tag localhost/hexbox-builder:$machine_generation localhost/hexbox-machine:" "$log"
+grep -Fq "machine create localhost/hexbox-machine:$(cat "$tmp/disk-id") " "$log"
 reject_command 'build --pull'
 reject_command 'image pull'
 rm "$tmp/cached"
@@ -349,9 +372,18 @@ reject_command bootstrap
 [ ! -f "$record" ]
 rm "$tmp/late-success"
 
+# The same name and source image do not prove which machine we created.
+: > "$log"
+touch "$tmp/replaced"
+expect_failure
+reject_command 'exec --user 0:0 -i'
+reject_command bootstrap
+[ ! -e "$tmp/tag" ]
+rm "$tmp/replaced"
+
 # An interruption after creation can resume only on the original disk.
 touch "$tmp/interrupt"
-expect_failure
+machine_create_memory=1G expect_failure
 rm "$tmp/interrupt"
 grep -Fq " $(cat "$tmp/disk-id") $machine_generation $machine_name" "$record"
 grep -q '^pending:' "$record"
@@ -364,6 +396,7 @@ reject_command 'machine rm'
 reject_command 'bootstrap'
 mv "$tmp/original-id" "$tmp/disk-id"
 lifecycle
+grep -Fxq 'machine set -n nix-builder cpus=4 memory=8G home-mount=none' "$log"
 reject_command 'machine create'
 reject_command 'machine rm'
 grep -Fxq bootstrap "$log"

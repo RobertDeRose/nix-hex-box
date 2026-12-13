@@ -35,7 +35,8 @@ Context file changes require a version bump.
   `services.container-builder.containerName`.
 - Machine creation uses Apple's normal boot path for first-time user setup;
   startup then proves liveness with a bounded `container machine run ... true`
-  probe. Recovery verifies the disk before stopping a running guest.
+  probe. Recovery verifies the disk before stopping a running guest. An
+  inconclusive inspection gets one retry without a service restart.
 - The guest `/nix` store lives in the machine's persistent storage and survives
   stop/start cycles.
 - Activation, startup and reset use a root-managed lock and active marker in
@@ -45,7 +46,9 @@ Context file changes require a version bump.
   the machine and delete its guest store. The replacement image must be
   available before removal.
 - Guest setup changes restart the same disk after bootstrap to reload init
-  and the watchdog. A pending record reserves the disk ID before creation.
+  and the watchdog. Readiness requires the current boot ID and policy version.
+  A pending record reserves the disk ID before creation. Startup verifies
+  a unique local creation tag and the running instance in one inspection.
   The original boot can retry enrollment. Later boots need the matching
   disk ID and image. Legacy migration verifies the image, host public key
   and name.

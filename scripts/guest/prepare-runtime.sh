@@ -73,6 +73,9 @@ if [ -e /nix/var/hexbox/setup-incomplete ]; then
   rm -f /nix/var/hexbox/bootstrap-version
   exit 0
 fi
+# A previous boot can have published the same policy on the persistent disk.
+boot_id=$(cat /proc/sys/kernel/random/boot_id)
+test -n "$boot_id"
 tmp=$(mktemp /nix/var/hexbox/bootstrap-version.XXXXXXXX)
-printf '%s\n' "$bootstrap_version" > "$tmp"
+printf '%s %s\n' "$bootstrap_version" "$boot_id" > "$tmp"
 mv -f "$tmp" /nix/var/hexbox/bootstrap-version

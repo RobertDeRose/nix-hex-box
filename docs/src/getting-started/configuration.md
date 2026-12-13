@@ -109,7 +109,8 @@ Start with the [reference image and its scripts](https://github.com/RobertDeRose
 Preflight checks for `base64`, `flock`, `socat` and an executable `/sbin/init`.
 The guest also needs:
 
-- A shell, `getent`, standard Unix utilities and either shadow's `useradd`,
+- A shell, `getent`, a readable Linux `/proc/sys/kernel/random/boot_id`,
+  standard Unix utilities and either shadow's `useradd`,
   `groupadd` and `usermod` or BusyBox's `adduser` and `addgroup`. Lix needs
   the build accounts listed as explicit members of `nixbld`.
 - An init that runs sshd, starts the daemon and launches the installed

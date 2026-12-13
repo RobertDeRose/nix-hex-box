@@ -44,15 +44,18 @@ A failed pull or build leaves the disk intact. Apple's runtime removes machines
 by name, so avoid reusing that name while reset is running.
 
 Ordinary startup compares the disk ID against `machine-generation` on your
-Mac. Inspecting the disk can boot a stopped machine. If the disk
-check fails, HexBox stops that guest only if it can still confirm the same
-boot. It leaves a previously running guest alone.
+Mac. Inspecting the disk can boot a stopped machine. If the check fails,
+HexBox leaves the machine running because another client could have started
+it during inspection. Check the machine name and disk before stopping it.
 
-HexBox reserves a disk ID before creating a machine. Once creation succeeds,
-it records the running container ID and writes the disk ID to the guest. If
-that write fails, `hb builder repair` can retry it during the same boot.
+HexBox reserves a disk ID and creates the machine from a unique local tag
+of the selected image. It checks the tag and running container ID in one
+inspection before writing the disk ID to that container. The temporary tag
+is removed on exit. `hb builder inspect` still shows the creation reference.
+If the disk ID write fails, `hb builder repair` can retry it during the same boot.
 After a restart, repair requires the matching disk ID. A pending record
-allows setup to resume only for the original image.
+allows setup to resume only for the original image. Repair reapplies the
+current CPU, memory and home mount settings before rebooting.
 
 If a record is missing, unreadable or unrelated, startup stops. Restore the
 matching state directory or return to the original `workingDirectory`.
@@ -67,8 +70,9 @@ boots with the new settings. The store survives. HexBox publishes the idle
 flag, timeout and version together. It installs the init wrapper only after
 its dependencies are ready. Boot preparation and bootstrap share a guest
 lock so a delayed boot applies the latest complete policy before starting
-the image services. Startup waits for the requested version after
-setup. A missing version or an interrupted SSH update on a verified disk
+the image services. After setup, startup waits for the requested version
+and the current Linux boot ID in the same marker. A missing version or an
+interrupted SSH update on a verified disk
 triggers setup again, even after a rollback to the previous port or user.
 A failed connection still stops repair.
 

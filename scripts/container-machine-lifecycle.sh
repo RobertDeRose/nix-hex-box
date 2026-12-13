@@ -2,7 +2,7 @@
 # Reconcile one machine under an exclusive lock. The Nix wrapper supplies paths,
 # image identity and machine settings. Run with errexit and pipefail enabled.
 
-# Restart the owner's runtime after a failed inspection or transition.
+# Restart the owner's runtime after a failed create or removal.
 # Globals:
 #   timeout_bin, container_bin
 # Returns:
@@ -101,23 +101,22 @@ prepare_image() {
 # Retry only after confirmed absence. A failed create followed by an
 # existing name cannot distinguish late success from another creator.
 # Globals:
-#   timeout_bin, container_bin, image_tag, machine_name, machine_status,
+#   timeout_bin, container_bin, creation_tag, machine_name, machine_status,
 #   machine_create_cpus, machine_create_memory, machine_create_home_mount
 # Returns:
 #   1 if the runtime cannot recover or creation does not converge.
 create_machine() {
   local attempt output state
   for attempt in 1 2; do
-    if output=$("$timeout_bin" 300 "$container_bin" machine create "$image_tag" \
+    if output=$("$timeout_bin" 300 "$container_bin" machine create "$creation_tag" \
       --name "$machine_name" --cpus "$machine_create_cpus" --memory "$machine_create_memory" \
       --home-mount "$machine_create_home_mount" 2>&1); then
       return 0
     fi
     printf 'hexbox: machine create failed for %s\n%s\n' "$machine_name" "$output" >&2
     if [ "$attempt" = 1 ]; then
-      if state=$("$machine_status") && [ "$state" != missing ]; then
-        return 1
-      fi
+      state=$("$machine_status") || return 1
+      [ "$state" = missing ] || return 1
       restart_container_system || return 1
       state=$("$machine_status") || return 1
       [ "$state" = missing ] || return 1
@@ -135,21 +134,25 @@ guest_script() {
   "$timeout_bin" 60 "$container_bin" machine run --root -i -n "$machine_name" /bin/sh -s "$@"
 }
 
-# Read the active marker, waiting after bootstrap for init to publish it.
+# Read the active marker. A matching policy from an earlier boot is still pending.
 # Arguments:
-#   Optional expected version. Without it, an absent marker means repair.
+#   --wait requires the new boot to publish. Otherwise a missing marker means repair.
 # Returns:
 #   Nonzero for failed transport, failed reads or a missed deadline.
 active_version() {
-  guest_script /nix/var/hexbox/bootstrap-version "$@" << 'GUEST'
+  guest_script /nix/var/hexbox/bootstrap-version /proc/sys/kernel/random/boot_id "$bootstrap_version" "${1:-check}" << 'GUEST'
 set -eu
+boot_id=$(cat "$2")
+test -n "$boot_id"
 remaining=30
 while true; do
-  version=
-  # An older init can still publish its version during an interrupted upgrade.
-  if [ ! -e /nix/var/hexbox/setup-incomplete ] && [ -e "$1" ]; then version=$(cat "$1"); fi
-  if [ "$#" = 1 ]; then printf '%s\n' "$version"; exit 0; fi
-  if [ "$version" = "$2" ]; then exit 0; fi
+  marker=
+  if [ ! -e /nix/var/hexbox/setup-incomplete ] && [ -e "$1" ]; then marker=$(cat "$1"); fi
+  if [ "$marker" = "$3 $boot_id" ]; then
+    if [ "$4" = check ]; then printf '%s\n' "$3"; fi
+    exit 0
+  fi
+  if [ "$4" = check ] && [ "${marker%% *}" != "$3" ]; then exit 0; fi
   if [ "$remaining" = 0 ]; then
     echo "hexbox: guest did not activate the requested bootstrap version" >&2
     exit 1
@@ -171,11 +174,11 @@ bootstrap_and_boot() {
   "$bootstrap_machine"
   stop_machine
   boot_machine
-  active_version "$bootstrap_version"
+  active_version --wait
 }
 
-# Read identity from one backing container. If inspection booted a foreign
-# guest, stop only that boot, even if the machine name has since been reused.
+# Read identity from one backing container. Another client can start a stopped
+# machine before inspection, so leave an unverified boot alone.
 # Arguments:
 #   Initial state and expected disk ID (empty for legacy migration).
 # Outputs:
@@ -183,7 +186,7 @@ bootstrap_and_boot() {
 # Returns:
 #   Nonzero on a missing marker, mismatch or failed inspection.
 verify_guest() {
-  local path=machine-id expected=$2 actual boot_id='' boot_path=/proc/sys/kernel/random/boot_id
+  local path=machine-id expected=$2 actual
   if [ -z "$expected" ]; then
     # Legacy host key comments also bind the disk to its original name.
     path=ssh_host_ed25519_key.pub
@@ -192,13 +195,7 @@ verify_guest() {
     expected="$expected $machine_name-host"
   fi
   if [ "$1" = stopped ]; then
-    # The name can change hands between machine run and machine inspect.
-    # Without a Linux boot ID we cannot safely undo this particular start.
-    boot_id=$(
-      guest_script "$boot_path" << 'GUEST'
-cat "$1" 2>/dev/null || true
-GUEST
-    )
+    guest_script < /dev/null || return 1
   fi
   instance=$("$machine_status" --instance) || return 1
   if actual=$("$timeout_bin" 60 "$container_bin" exec --user 0:0 "$instance" \
@@ -206,12 +203,6 @@ GUEST
     return 0
   fi
   echo "hexbox: cannot verify disk identity for $machine_name. Check the machine name and state directory." >&2
-  if [ -n "$boot_id" ] &&
-    actual=$("$timeout_bin" 10 "$container_bin" exec --user 0:0 "$instance" /bin/cat "$boot_path") &&
-    [ "$actual" = "$boot_id" ]; then
-    "$timeout_bin" 30 "$container_bin" stop "$instance" > /dev/null ||
-      echo "hexbox: could not stop the inspected container $instance" >&2
-  fi
   return 1
 }
 
@@ -299,9 +290,11 @@ reconcile_machine() {
     "$timeout_bin" 60 "$container_bin" system start --enable-kernel-install > /dev/null
   fi
   if ! state=$("$machine_status"); then
-    echo "hexbox: machine state unavailable, restarting Apple container services" >&2
-    restart_container_system
-    state=$("$machine_status")
+    sleep "${machine_inspection_retry_delay_seconds:-1}"
+    if ! state=$("$machine_status"); then
+      echo "hexbox: cannot inspect $machine_name. Check 'hb doctor runtime' before retrying." >&2
+      return 1
+    fi
   fi
 
   if [ "$state" = missing ] || [ "$1" = reset ]; then
@@ -316,32 +309,38 @@ reconcile_machine() {
       return 1
     fi
     prepare_image
+    # Apple create returns only the name. Its snapshot retains the image
+    # reference, so a unique local tag binds the instance to this creation.
+    disk_id=$(new_disk_id)
+    creation_tag="localhost/hexbox-machine:$disk_id"
+    "$container_bin" image tag "$image_tag" "$creation_tag" > /dev/null
+    trap '"$timeout_bin" 30 "$container_bin" image delete "$creation_tag" > /dev/null || echo "hexbox: could not remove temporary tag $creation_tag" >&2' EXIT
     if [ "$1" = reset ] && [ "$state" != missing ]; then
       remove_machine
     fi
     # Reserve the ID before creation. A failed first write cannot strand a
     # new guest, and a pending ID can never authorize removal.
-    disk_id=$(new_disk_id)
     write_record pending "$disk_id"
     if ! create_machine; then
       rm -f machine-generation
       return 1
     fi
-    instance=$("$machine_status" --instance)
+    if ! instance=$("$machine_status" --instance "$creation_tag"); then
+      echo "hexbox: cannot confirm newly created $machine_name. Refusing enrollment." >&2
+      return 1
+    fi
     # Keep the reservation if the additional boot proof cannot be saved.
     # Successful enrollment still makes the reserved ID verifiable.
     write_record "pending:$instance" "$disk_id" ||
       echo "hexbox: could not save boot identity, recovery will require the disk marker" >&2
     enroll_disk "$instance" "$disk_id"
-  elif [ "$action" = resume ]; then
+  else
+    if [ "$state" = running ] && [ "$action" = keep ]; then boot_machine; fi
     if [ -n "$enrollment" ] && [ "$state" = running ] && [ "$("$machine_status" --instance)" = "$enrollment" ]; then
       enroll_disk "$enrollment" "$disk_id"
     else
       verify_guest "$state" "$disk_id"
     fi
-  else
-    if [ "$state" = running ] && [ "$action" = keep ]; then boot_machine; fi
-    verify_guest "$state" "$disk_id"
     if [ "$action" = migrate ]; then
       disk_id=$(new_disk_id)
       enroll_disk "$instance" "$disk_id"
@@ -351,8 +350,10 @@ reconcile_machine() {
     if [ "$state" = stopped ]; then stop_machine; fi
     "$timeout_bin" 5 "$container_bin" machine set -n "$machine_name" \
       cpus="$machine_create_cpus" memory="$machine_create_memory" home-mount="$machine_create_home_mount" > /dev/null
-    if [ "$state" = stopped ]; then boot_machine; fi
-    current_version=$(active_version)
+    if [ "$action" != resume ]; then
+      if [ "$state" = stopped ]; then boot_machine; fi
+      current_version=$(active_version)
+    fi
   fi
   if [ "$current_version" != "$bootstrap_version" ]; then
     bootstrap_and_boot
