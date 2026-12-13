@@ -22,7 +22,12 @@ fi
 
 while true; do
   sleep "$interval_seconds"
-  if ss -H -tn state established "( sport = :$ssh_port )" 2> /dev/null | grep -q .; then
+  if ! connections=$(ss -H -tn state established "( sport = :$ssh_port )"); then
+    idle_seconds=0
+    echo "[$(date)] socket check failed, restarting idle timer"
+    continue
+  fi
+  if [ -n "$connections" ]; then
     idle_seconds=0
     echo "[$(date)] active ssh connection detected"
     continue

@@ -32,20 +32,20 @@ flock -x 9
 : > /nix/var/hexbox/setup-incomplete
 rm -f /nix/var/hexbox/bootstrap-version
 if ! getent group "$ssh_user" > /dev/null 2>&1; then
-  if command -v addgroup > /dev/null 2>&1; then
-    addgroup "$ssh_user"
-  elif command -v groupadd > /dev/null 2>&1; then
+  if command -v groupadd > /dev/null 2>&1; then
     groupadd "$ssh_user"
+  elif command -v addgroup > /dev/null 2>&1; then
+    addgroup "$ssh_user"
   else
     echo "cannot create missing group: $ssh_user" >&2
     exit 1
   fi
 fi
 if ! id -u "$ssh_user" > /dev/null 2>&1; then
-  if command -v adduser > /dev/null 2>&1; then
-    adduser -D -G "$ssh_user" -s "$ssh_shell" "$ssh_user"
-  elif command -v useradd > /dev/null 2>&1; then
+  if command -v useradd > /dev/null 2>&1; then
     useradd -m -g "$ssh_user" -s "$ssh_shell" "$ssh_user"
+  elif command -v adduser > /dev/null 2>&1; then
+    adduser -D -G "$ssh_user" -s "$ssh_shell" "$ssh_user"
   else
     echo "cannot create missing user: $ssh_user" >&2
     exit 1

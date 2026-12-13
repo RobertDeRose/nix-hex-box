@@ -58,11 +58,12 @@ Context file changes require a version bump.
 - The guest SSH user is `builder`.
 - The remote `nix-daemon` is reached through a narrow passwordless sudo wrapper
   inside the guest.
-- Boot-time guest preparation provisions the standard `nixbld` build users and
+- Boot-time guest preparation ensures explicit `nixbld` membership and
   makes `/dev/net/tun` available to Lix sandbox networking.
 - When idle shutdown is enabled, a guest watchdog checks for established SSH
-  connections every 30 seconds. Once none have existed for the configured
-  timeout, it signals the guest's init (PID 1), which powers the machine off.
+  connections every 30 seconds. An active connection or failed check resets the
+  timer. After consecutive empty checks cover the configured timeout, it signals
+  the guest's init (PID 1), which powers the machine off.
 - The SSH proxy waits up to 30 seconds for guest `sshd` to accept connections.
   The full SSH-login readiness check, bounded by `readiness.timeoutSeconds`,
   runs up to three times during repair and once during reset. Machine starts

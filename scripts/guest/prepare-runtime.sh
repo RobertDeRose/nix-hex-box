@@ -14,6 +14,8 @@ if ! getent group "$build_group" > /dev/null 2>&1; then
   fi
 fi
 
+# Lix enumerates the explicit group list, even for users with this primary GID.
+members=$(getent group "$build_group" | cut -d: -f4)
 index=1
 while [ "$index" -le 32 ]; do
   build_user="$build_group$index"
@@ -27,6 +29,16 @@ while [ "$index" -le 32 ]; do
       exit 1
     fi
   fi
+  case ",$members," in
+    *,"$build_user",*) ;;
+    *)
+      if command -v usermod > /dev/null 2>&1; then
+        usermod -a -G "$build_group" "$build_user"
+      else
+        addgroup "$build_user" "$build_group"
+      fi
+      ;;
+  esac
   index=$((index + 1))
 done
 
