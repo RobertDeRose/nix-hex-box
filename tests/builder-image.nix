@@ -20,7 +20,7 @@ assert (image base).containerfile == "";
 assert local.reference == "localhost/hexbox-builder:${local.generation}";
 assert local.generation != (image base).generation;
 assert local == image (recipe // { imageContainerfile = copy; });
-assert local != image (recipe // { imageContainerfile = changed; });
-assert local != image (recipe // { imageBuildContext = "/some/context"; });
-assert local != image (recipe // { nixVersion = "context-v2"; });
+assert local.generation != (image (recipe // { imageContainerfile = changed; })).generation;
+assert local.generation != (image (recipe // { imageBuildContext = "/some/context"; })).generation;
+assert local.generation != (image (recipe // { nixVersion = "context-v2"; })).generation;
 true
