@@ -338,14 +338,12 @@ reconcile_machine() {
   fi
 }
 
-mkdir -p "$workdir"
-cd "$workdir" || exit 1
-# Opening the file fails immediately on a bad directory. The OS releases the
-# lock on exit, including interruption, without stale PID recovery.
-exec 9> lifecycle.lock
+# Check the owner's active program before touching a possibly retired directory.
+exec 9<> "$runtime_dir/lifecycle.lock"
 "$flock_bin" -w 600 9
-if [ "$(cat active-machine)" != "$machine_request" ]; then
+if [ "$(cat "$runtime_dir/active-machine")" != "$machine_request" ]; then
   echo "hexbox: stale or missing active configuration. Retry with the currently installed hb." >&2
   exit 1
 fi
+cd "$workdir" || exit 1
 reconcile_machine "$machine_action"

@@ -21,6 +21,8 @@ let
   owner = cfg.user;
 
   workDir = cfg.workingDirectory;
+  # A retained command must share the switch lock even after a state move.
+  runtimeDir = "/Users/${owner}/.local/state/hexbox-runtime";
   # Run the user-installed container CLI. Search the caller's PATH first, then the
   # Homebrew, /usr/local, and runtime-user mise shim directories, because
   # background services may have a minimal PATH. Exit 127 if it is not found.
@@ -127,8 +129,11 @@ let
     done
 
     host_key=$(/usr/bin/cut -d ' ' -f 1-2 "$workdir/ssh_host_ed25519_key.pub")
-    /usr/bin/printf '%s %s\n' ${escapeShellArg knownHostsAliases} "$host_key" > "$known_hosts_path"
-    /bin/chmod 0644 "$known_hosts_path"
+    tmp=$(${pkgs.coreutils}/bin/mktemp "$known_hosts_path.XXXXXXXX")
+    trap '/bin/rm -f "$tmp"' EXIT
+    /usr/bin/printf '%s %s\n' ${escapeShellArg knownHostsAliases} "$host_key" > "$tmp"
+    /bin/chmod 0644 "$tmp"
+    ${pkgs.coreutils}/bin/mv -fT "$tmp" "$known_hosts_path"
   '';
 
   # Interpolate source paths directly so Nix retains each file in the closure.
@@ -221,6 +226,7 @@ let
     machine_action=$1
     machine_status=${machineStatusScript}
     flock_bin=${pkgs.flock}/bin/flock
+    runtime_dir=${escapeShellArg runtimeDir}
     workdir=${escapeShellArg workDir}
     image_tag=${escapeShellArg image.reference}
     image_containerfile=${escapeShellArg image.containerfile}
@@ -592,40 +598,52 @@ in
         echo "warning: Apple container system is not running; skipping ${hostContainerInternalDomain} DNS reconciliation" >&2
       fi
 
-      ${pkgs.coreutils}/bin/mkdir -p ${escapeShellArg workDir}
-      /usr/sbin/chown ${escapeShellArg owner}:staff ${escapeShellArg workDir}
-      /bin/chmod 0700 ${escapeShellArg workDir}
-
       (
         set -e
-        exec 9<> ${escapeShellArg "${workDir}/lifecycle.lock"}
+        owner=${escapeShellArg owner}
+        workdir=${escapeShellArg workDir}
+        runtime_dir=${escapeShellArg runtimeDir}
+        tools=${pkgs.coreutils}/bin
+        "$tools/install" -d -m 0700 -o "$owner" -g staff "$runtime_dir"
+        exec 9<> "$runtime_dir/lifecycle.lock"
+        /usr/sbin/chown "$owner":staff "$runtime_dir/lifecycle.lock"
         ${pkgs.flock}/bin/flock -w 600 9
-        ${optionalString hasCustomImageContainerfile ''
-          ${pkgs.coreutils}/bin/mkdir -p ${escapeShellArg "${workDir}/builder-image/context"}
-          ${pkgs.coreutils}/bin/install -m 0644 ${escapeShellArg image.containerfile} ${escapeShellArg "${workDir}/builder-image/Containerfile"}
-        ''}
-        ${pkgs.coreutils}/bin/install -m 0755 ${bootstrapKeysScript} ${escapeShellArg "${workDir}/bootstrap-keys.sh"}
-        ${pkgs.coreutils}/bin/install -m 0755 ${machineBootstrapScript} ${escapeShellArg "${workDir}/bootstrap-machine.sh"}
-        ${pkgs.coreutils}/bin/install -m 0755 ${proxyScript} ${escapeShellArg "${workDir}/proxy.sh"}
-        ${pkgs.coreutils}/bin/install -m 0755 ${startScript} ${escapeShellArg "${workDir}/start-container.sh"}
-        ${pkgs.coreutils}/bin/install -m 0755 ${stopScript} ${escapeShellArg "${workDir}/stop-container.sh"}
-        ${pkgs.coreutils}/bin/install -m 0755 ${resetScript} ${escapeShellArg "${workDir}/reset-container.sh"}
-        ${pkgs.coreutils}/bin/install -m 0755 ${reconcileHostContainerInternalScript} ${escapeShellArg "${workDir}/reconcile-host-container-internal.sh"}
-        ${pkgs.coreutils}/bin/install -m 0755 ${sshWrapperScript} ${escapeShellArg "${workDir}/ssh-wrapper.sh"}
-        ${pkgs.coreutils}/bin/install -D -m 0755 ${helperScript} /usr/local/bin/hb
-        ${pkgs.coreutils}/bin/install -m 0644 ${userSshConfig} ${escapeShellArg "${workDir}/ssh_config"}
-        ${pkgs.coreutils}/bin/install -m 0644 ${rootSshConfig} ${escapeShellArg "${workDir}/ssh_config_root"}
-        : > ${escapeShellArg readinessLogPath}
-        /bin/chmod 0644 ${escapeShellArg readinessLogPath}
 
-        # A restored backup may still belong to root. The owner must be able
-        # to refresh the public keys and known_hosts on this switch.
-        /usr/sbin/chown -R ${escapeShellArg owner}:staff ${escapeShellArg workDir}
-        if ! /usr/bin/sudo -n -u ${escapeShellArg owner} -H ${bootstrapKeysScript} >/dev/null; then
-          echo "hexbox: could not refresh SSH keys and known_hosts in ${workDir}" >&2
+        # Restored keys can belong to root. Keep the installed entry points
+        # and active program together if refreshing the owner's state fails.
+        "$tools/mkdir" -p "$workdir" /usr/local/bin
+        /usr/sbin/chown -R "$owner":staff "$workdir"
+        /bin/chmod 0700 "$workdir"
+        if ! /usr/bin/sudo -n -u "$owner" -H ${bootstrapKeysScript} >/dev/null; then
+          echo "hexbox: could not refresh SSH keys and known_hosts in $workdir" >&2
           exit 1
         fi
-        ${pkgs.coreutils}/bin/install -m 0644 ${pkgs.writeText "hexbox-active-machine" "${machineScript}"} ${escapeShellArg "${workDir}/active-machine"}
+
+        # Readers that run outside the lock must only see complete files.
+        # Arguments: mode, source, destination and optional owner.
+        publish() (
+          tmp=$("$tools/mktemp" "$3.XXXXXXXX")
+          trap '/bin/rm -f "$tmp"' EXIT
+          "$tools/install" -m "$1" -o "''${4:-$owner}" "$2" "$tmp"
+          "$tools/mv" -fT "$tmp" "$3"
+        )
+        ${optionalString hasCustomImageContainerfile ''
+          "$tools/mkdir" -p "$workdir/builder-image/context"
+          publish 0644 ${escapeShellArg image.containerfile} "$workdir/builder-image/Containerfile"
+        ''}
+        publish 0644 /dev/null ${escapeShellArg readinessLogPath}
+        publish 0755 ${bootstrapKeysScript} "$workdir/bootstrap-keys.sh"
+        publish 0755 ${machineBootstrapScript} "$workdir/bootstrap-machine.sh"
+        publish 0755 ${proxyScript} "$workdir/proxy.sh"
+        publish 0755 ${startScript} "$workdir/start-container.sh"
+        publish 0755 ${stopScript} "$workdir/stop-container.sh"
+        publish 0755 ${resetScript} "$workdir/reset-container.sh"
+        publish 0755 ${reconcileHostContainerInternalScript} "$workdir/reconcile-host-container-internal.sh"
+        publish 0755 ${sshWrapperScript} "$workdir/ssh-wrapper.sh"
+        publish 0644 ${userSshConfig} "$workdir/ssh_config"
+        publish 0644 ${rootSshConfig} "$workdir/ssh_config_root"
+        publish 0755 ${helperScript} /usr/local/bin/hb root
+        publish 0644 ${pkgs.writeText "hexbox-active-machine" "${machineScript}"} "$runtime_dir/active-machine"
       )
     '';
 

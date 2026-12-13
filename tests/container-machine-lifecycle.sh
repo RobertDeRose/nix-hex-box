@@ -17,8 +17,9 @@ export fixture="$tmp" status_source="$root/scripts/machine-status.sh"
 log="$tmp/log"
 record="$workdir/machine-generation"
 export machine_request=active-wrapper
-mkdir -p "$workdir"
-echo "$machine_request" > "$workdir/active-machine"
+export runtime_dir="$tmp/runtime"
+mkdir -p "$workdir" "$runtime_dir"
+echo "$machine_request" > "$runtime_dir/active-machine"
 
 cat > "$machine_status" << 'EOF'
 #!/usr/bin/env bash
@@ -135,6 +136,11 @@ grep -Fxq 'machine create example/builder:latest --name nix-builder --cpus 4 --m
 : > "$log"
 machine_request=previous-wrapper machine_generation=$(printf '%064d' 3) expect_failure
 machine_request=previous-wrapper machine_action=reset expect_failure
+# The previous state directory can still contain a matching obsolete marker.
+mkdir "$tmp/retired"
+echo previous-wrapper > "$tmp/retired/active-machine"
+workdir="$tmp/retired" machine_request=previous-wrapper machine_action=reset expect_failure
+grep -q 'stale or missing active configuration' "$tmp/error"
 [ ! -s "$log" ]
 
 # Existing disks survive interrupted metadata, malformed inspections and renames.

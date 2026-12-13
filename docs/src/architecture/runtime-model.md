@@ -36,9 +36,9 @@ the guest's store. Outputs already copied back to your Mac are unaffected.
   triggers replacement of a verified machine on the next start request. An
   SSH connection can trigger that request, including a status probe of a running guest.
 
-Activation, startup and reset share a lock. If a switch finishes before an
-older request gets the lock, HexBox rejects that request. Retry with the
-currently installed `hb`.
+Activation, startup and reset share a lock for the runtime owner. If a switch
+finishes before an older request gets the lock, HexBox rejects that request,
+even after a change of `workingDirectory`. Retry with the installed `hb`.
 
 HexBox pulls or builds the replacement before removing the existing machine.
 A failed pull or build leaves the disk intact. Before each automatic removal

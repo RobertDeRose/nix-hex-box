@@ -30,7 +30,7 @@ Context file changes require a version bump.
 
 ## Runtime Model
 
-- Durable host state lives under `/Users/<username>/.local/state/hb`.
+- The default state directory is `/Users/<username>/.local/state/hb`.
 - The builder is a persistent Apple `container machine` named by
   `services.container-builder.containerName`.
 - Machine creation uses Apple's normal boot path for first-time user setup;
@@ -38,7 +38,9 @@ Context file changes require a version bump.
   probe and retries stale machine state after stopping it.
 - The guest `/nix` store lives in the machine's persistent storage and survives
   stop/start cycles.
-- Activation, startup and reset share one lock. Stale requests fail.
+- Activation, startup and reset share an owner lock and active marker in
+  `~/.local/state/hexbox-runtime`. Moving the state directory preserves both.
+  A failed key refresh leaves the previous CLI and startup scripts installed.
   Automatic replacement requires a ready record and a matching disk ID.
   Only explicit reset can discard an unverified machine. The replacement
   image must be available before removal. Both operations delete guest-local

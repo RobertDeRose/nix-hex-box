@@ -4,7 +4,7 @@ description: The scripts, SSH configuration, and keys HexBox keeps in ~/.local/s
 
 # Files HexBox manages
 
-HexBox keeps its files in `~/.local/state/hb`. Every switch rewrites the
+The default `workingDirectory` is `~/.local/state/hb`. Every switch rewrites the
 scripts and SSH configuration there from your Nix configuration, so don't edit
 them by hand; change your configuration instead.
 
@@ -12,8 +12,8 @@ them by hand; change your configuration instead.
 
 The first switch creates two key pairs. Later switches keep the private keys,
 restore ownership of the state files, rebuild missing public halves and
-regenerate `known_hosts`. A failed refresh stops activation and reports the
-state directory.
+replace `known_hosts` atomically. If refresh fails, activation reports the
+state directory and leaves the previous CLI and startup scripts in place.
 
 | File | What it is |
 |---|---|
@@ -44,13 +44,15 @@ again and run `hb builder reset`. A reset deletes the guest store.
 |---|---|
 | `ssh_config`, `ssh_config_root` | SSH settings for the two builder host names |
 | `machine-generation` | Setup phase, disk ID, image identity and machine name. Keep this with the matching machine |
-| `active-machine` | The Nix store path of the active lifecycle program. Older invocations cannot change the machine |
-| `lifecycle.lock` | Serializes activation, startup and reset. The OS releases the lock on exit |
 | `hexbox-readiness.log` | Start and outcome of each SSH wait. Each switch clears this log |
 | `builder-image/Containerfile` | A copy for inspection. Builds use the immutable recipe from the Nix store |
 
 ## Elsewhere
 
+- `~/.local/state/hexbox-runtime` holds `lifecycle.lock` and `active-machine`
+  for the runtime owner. The lock serializes activation, startup and reset.
+  The marker identifies the active lifecycle program. Both stay in place when
+  you change `workingDirectory`.
 - `/usr/local/bin/hb` is the `hb` helper.
 - `/etc/ssh/ssh_config.d/201-container-builder.conf` makes `ssh nix-builder`
   work from any terminal, and lets the Nix daemon find the builder.
