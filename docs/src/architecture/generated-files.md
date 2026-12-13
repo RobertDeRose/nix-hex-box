@@ -15,7 +15,9 @@ restore ownership of the state files, rebuild missing public halves and
 replace `known_hosts` atomically. Activation keeps a backup of each generated
 file while it installs the new configuration. If publication fails, it
 restores the previous CLI, SSH configuration and startup scripts before
-releasing the lock.
+releasing the lock. It also restores the previous runtime owner's access
+and the state directory's permissions. Keep this directory dedicated to
+HexBox because activation assigns the whole tree to one owner and group.
 
 | File | What it is |
 |---|---|
@@ -54,7 +56,10 @@ again and run `hb builder reset`. A reset deletes the guest store.
 - `/private/var/db/hexbox` is managed by root. The runtime opens
   `lifecycle.lock` read-only to serialize activation, startup and reset.
   Only activation writes `active-machine`, which identifies the active
-  lifecycle program. These paths stay fixed when `workingDirectory` changes.
+  lifecycle program. The system SSH configuration here is published with
+  that marker. These paths stay fixed when `workingDirectory` changes.
 - `/usr/local/bin/hb` is the `hb` helper.
-- `/etc/ssh/ssh_config.d/201-container-builder.conf` makes `ssh nix-builder`
-  work from any terminal, and lets the Nix daemon find the builder.
+- `/etc/ssh/ssh_config.d/201-container-builder.conf` includes
+  `/private/var/db/hexbox/ssh_config`. Once installed, the include follows
+  state directory changes even if a later nix-darwin step fails to update
+  `/etc`.

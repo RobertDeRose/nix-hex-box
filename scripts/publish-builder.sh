@@ -3,6 +3,18 @@
 # Each backup stays on its destination filesystem so rollback is a rename.
 declare -a destinations stages
 file_count=0
+state_directory=
+
+# Preserve access to an existing state tree if publication later fails.
+# Arguments:
+#   Resolved state directory and group for the new runtime owner.
+prepare_state() {
+  previous_owner=$("$tools/stat" -c '%u:%g' "$1")
+  previous_mode=$("$tools/stat" -c '%a' "$1")
+  state_directory=$1
+  "$tools/chown" -R "$owner:$2" "$1"
+  "$tools/chmod" 0700 "$1"
+}
 
 # Remember an existing file or its absence before an atomic replacement.
 # Arguments:
@@ -56,5 +68,11 @@ finish_publication() {
     "$tools/rm" -f "$stage/previous" "$stage/next"
     "$tools/rmdir" "$stage"
   done
+  if [ "$1" -ne 0 ] && [ -n "$state_directory" ]; then
+    "$tools/chown" -R "$previous_owner" "$state_directory" ||
+      echo "hexbox: could not restore ownership of $state_directory" >&2
+    "$tools/chmod" "$previous_mode" "$state_directory" ||
+      echo "hexbox: could not restore permissions on $state_directory" >&2
+  fi
 }
 trap 'finish_publication "$?"' EXIT

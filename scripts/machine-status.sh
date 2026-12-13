@@ -2,7 +2,7 @@
 # Print one stable state, or the backing container ID for this boot only.
 # Arguments:
 #   --instance [image] requires a running machine and optionally its creation tag.
-if inspection=$("$timeout_bin" 5 "$container_bin" machine inspect "$machine_name" 2>&1); then
+if inspection=$("$timeout_bin" --foreground 5 "$container_bin" machine inspect "$machine_name" 2>&1); then
   # The filter uses jq variables supplied by --arg.
   # shellcheck disable=SC2016
   "$jq_bin" --slurp --exit-status --raw-output --arg mode "${1:-}" --arg name "$machine_name" --arg image "${2:-}" '

@@ -18,16 +18,16 @@ script and talks to whatever the script connects it to.
 
 The script:
 
-1. Starts the builder machine if it isn't running, and recovers Apple's
-   `container` services first if they aren't healthy.
+1. Runs the start program from the proxy's own configuration. A stale
+   program exits if a switch activated a different configuration.
 2. After startup, gives the SSH server 30 seconds to accept connections,
    including retries and pauses. A caller can impose a shorter deadline.
 3. Runs `container machine run … socat`, which connects SSH straight to the
    SSH server inside the machine.
 
-During repair and reset, the login check uses only the final connection
-step. The builder has already started, so the login timeout covers SSH
-attempts and pauses without launching another startup.
+During repair and reset, the login check looks up the running instance and
+uses `container exec` to connect to it. If the guest stops, the probe fails
+without booting it. The login timeout covers SSH attempts and pauses.
 
 Because the connection goes through `container`, your Mac never needs to know
 the machine's IP address, which changes every time it boots, and no port is

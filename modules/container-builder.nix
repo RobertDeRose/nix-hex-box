@@ -263,27 +263,29 @@ let
     set -euo pipefail
 
     owner=${escapeShellArg owner}
-    start_container=${escapeShellArg "${workDir}/start-container.sh"}
+    start_container=${escapeShellArg startScript}
     container_bin=${escapeShellArg containerCommand}
     machine_name=${escapeShellArg machineName}
     container_port=${escapeShellArg (toString cfg.containerPort)}
 
     run_proxy() {
-      # Repair and reset already started the guest. A readiness probe
-      # only connects, keeping lifecycle commands outside its deadline.
-      if [ "''${1:-}" != --probe ]; then
-        if ! "$start_container" >/dev/null; then
-          echo "hexbox: failed to start builder machine; run 'hb builder repair' and inspect readiness logs" >&2
-          exit 1
-        fi
-        if ! ${pkgs.coreutils}/bin/timeout -k 1 30 ${waitScript} 1 \
-          ${pkgs.coreutils}/bin/timeout --foreground 5 "$container_bin" machine run --root -i -n "$machine_name" \
-          socat - "TCP:127.0.0.1:$container_port,connect-timeout=5" </dev/null >/dev/null 2>&1; then
-          echo "hexbox: builder SSH did not become ready; run 'hb builder repair' and inspect readiness logs" >&2
-          exit 1
-        fi
+      local instance target="TCP:127.0.0.1:$container_port"
+      # machine run can boot a stopped guest. Probe only the running instance.
+      if [ "''${1:-}" = --probe ]; then
+        instance=$(${machineStatusScript} --instance) || exit 1
+        exec "$container_bin" exec --user 0:0 -i "$instance" socat STDIO "$target"
       fi
-      exec "$container_bin" machine run --root -i -n "$machine_name" socat STDIO "TCP:127.0.0.1:$container_port"
+      if ! "$start_container" >/dev/null; then
+        echo "hexbox: failed to start builder machine; run 'hb builder repair' and inspect readiness logs" >&2
+        exit 1
+      fi
+      if ! ${pkgs.coreutils}/bin/timeout -k 1 30 ${waitScript} 1 \
+        ${pkgs.coreutils}/bin/timeout --foreground 5 "$container_bin" machine run --root -i -n "$machine_name" \
+        socat - "$target,connect-timeout=5" </dev/null >/dev/null 2>&1; then
+        echo "hexbox: builder SSH did not become ready; run 'hb builder repair' and inspect readiness logs" >&2
+        exit 1
+      fi
+      exec "$container_bin" machine run --root -i -n "$machine_name" socat STDIO "$target"
     }
 
     if [ "$(/usr/bin/id -un)" = "$owner" ]; then
@@ -400,7 +402,7 @@ in
     workingDirectory = mkOption {
       type = types.str;
       default = "/Users/${owner}/.local/state/hb";
-      description = "Directory holding persistent builder state such as keys, generated helper scripts, image sources, and logs.";
+      description = "Dedicated directory for builder keys, scripts, image sources and logs. Activation assigns the whole tree to the runtime owner.";
     };
 
     user = mkOption {
@@ -575,7 +577,11 @@ in
 
     environment.systemPackages = optional cfg.cli.completions.enable completionPackage;
 
-    environment.etc."ssh/ssh_config.d/201-container-builder.conf".source = rootSshConfig;
+    # nix-darwin switches /etc after extraActivation. Keep this route stable
+    # while the transaction publishes the configuration it reads.
+    environment.etc."ssh/ssh_config.d/201-container-builder.conf".text = ''
+      Include ${runtimeDir}/ssh_config
+    '';
 
     system.activationScripts.extraActivation.text = mkAfter ''
       /bin/rm -f /etc/ssh/ssh_config.d/201-container-builder-socat.conf
@@ -623,9 +629,8 @@ in
           echo "hexbox: workingDirectory cannot contain $runtime_dir" >&2
           exit 1
         fi
-        /usr/sbin/chown -R "$owner":staff "$workdir"
-        /bin/chmod 0700 "$workdir"
         ${builtins.readFile ./../scripts/publish-builder.sh}
+        prepare_state "$state_path" staff
         save_previous "$workdir/known_hosts"
         if ! /usr/bin/sudo -n -u "$owner" -H ${bootstrapKeysScript} >/dev/null; then
           echo "hexbox: could not refresh SSH keys and known_hosts in $workdir" >&2
@@ -647,6 +652,7 @@ in
         publish 0755 ${sshWrapperScript} "$workdir/ssh-wrapper.sh"
         publish 0644 ${userSshConfig} "$workdir/ssh_config"
         publish 0644 ${rootSshConfig} "$workdir/ssh_config_root"
+        publish 0644 ${rootSshConfig} "$runtime_dir/ssh_config" root
         publish 0755 ${helperScript} /usr/local/bin/hb root
         publish 0644 ${pkgs.writeText "hexbox-active-machine" "${machineScript}"} "$runtime_dir/active-machine" root
       )

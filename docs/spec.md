@@ -41,7 +41,9 @@ Context file changes require a version bump.
   stop/start cycles.
 - Activation, startup and reset use a root-managed lock and active marker in
   `/private/var/db/hexbox`. Moving the state directory preserves both.
-  A failed key refresh or publication restores the previous entry points.
+  A failed key refresh or publication restores the previous entry points
+  and state directory access. System SSH includes the configuration
+  published at `/private/var/db/hexbox/ssh_config` with the active marker.
 - Startup rejects an image mismatch. Only `hb builder reset` can replace
   the machine and delete its guest store. The replacement image must be
   available before removal.
@@ -52,7 +54,8 @@ Context file changes require a version bump.
   The original boot can retry enrollment. Later boots need the matching
   disk ID and image. Legacy migration verifies the image, host public key
   and name.
-- SSH access uses `ProxyCommand ~/.local/state/hb/proxy.sh`.
+- SSH access uses `proxy.sh` in the configured state directory. The proxy
+  and the start program it calls come from the same configuration.
 - The proxy uses `container machine run --root -i ... socat STDIO TCP:127.0.0.1:<containerPort>`,
   so it starts the machine on demand, closes cleanly when SSH finishes, and does
   not depend on a stable machine IP.
@@ -69,7 +72,8 @@ Context file changes require a version bump.
   the guest's init (PID 1), which powers the machine off.
 - The SSH proxy waits up to 30 seconds for guest `sshd` to accept connections.
   The full SSH-login readiness check, bounded by `readiness.timeoutSeconds`,
-  runs up to three times during repair and once during reset. Machine starts
+  runs up to three times during repair and once during reset. These probes
+  use `container exec` on a running instance and cannot boot a guest. Machine starts
   and inter-check delays have separate budgets.
 - `hb builder test` targets the configured store directly with `ssh-ng`.
   With `ssh` it checks the store and builds on the selected guest over SSH.

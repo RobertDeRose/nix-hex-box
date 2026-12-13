@@ -68,7 +68,7 @@ These end up in `nix.buildMachines`.
 
 | Option | Default | What it does |
 |---|---|---|
-| `workingDirectory` | `/Users/<owner>/.local/state/hb` | Where HexBox keeps its keys, scripts, and logs. See [Files HexBox manages](../architecture/generated-files.md). |
+| `workingDirectory` | `/Users/<owner>/.local/state/hb` | Dedicated state directory. Activation assigns the whole tree to the runtime owner. See [Files HexBox manages](../architecture/generated-files.md). |
 
 ## Removed options
 
