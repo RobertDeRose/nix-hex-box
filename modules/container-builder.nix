@@ -160,6 +160,7 @@ let
     if ! preflight_output=$({
       /usr/bin/printf '%s\n' \
         'command -v base64 >/dev/null 2>&1 || { echo "base64 is required inside the builder image for HexBox bootstrap" >&2; exit 1; }' \
+        'command -v flock >/dev/null 2>&1 || { echo "flock is required inside the builder image for HexBox setup" >&2; exit 1; }' \
         'command -v socat >/dev/null 2>&1 || { echo "socat is required inside the builder image for HexBox SSH proxy" >&2; exit 1; }' \
         '[ -x /sbin/init ] || { echo "/sbin/init is required inside the builder image for HexBox boot" >&2; exit 1; }'
     } | ${pkgs.coreutils}/bin/timeout "$machine_run_timeout_seconds" "$container_bin" machine run --root -i -n "$machine_name" /bin/sh -s 2>&1); then

@@ -100,7 +100,7 @@ See [the replacement rules](../architecture/runtime-model.md#its-nix-store-is-ke
 ### Custom image requirements
 
 Start with the [reference image and its scripts](https://github.com/RobertDeRose/nix-hex-box/tree/main/images/builder).
-Preflight checks for `base64`, `socat` and an executable `/sbin/init`.
+Preflight checks for `base64`, `flock`, `socat` and an executable `/sbin/init`.
 The guest also needs:
 
 - A shell, `getent`, standard Unix utilities and compatible user and group tools.

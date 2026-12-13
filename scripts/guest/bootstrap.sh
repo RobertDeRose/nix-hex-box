@@ -22,6 +22,11 @@ if ! command -v getent > /dev/null 2>&1; then
 fi
 
 mkdir -p /etc/hexbox /etc/nix /etc/ssh /etc/sudoers.d /nix/var/hexbox /run/sshd /usr/local/bin /var/log
+# Boot preparation publishes under the same lock. Exit releases it even if
+# bootstrap fails with setup-incomplete still present.
+exec 9> /nix/var/hexbox/setup.lock
+flock -x 9
+
 # SSH and user configuration change before the boot policy. A failed update
 # must force setup even when the next request rolls back to the old version.
 : > /nix/var/hexbox/setup-incomplete

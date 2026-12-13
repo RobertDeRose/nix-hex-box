@@ -55,5 +55,29 @@ check_boot true 300 A
 bootstrap false 120 B 2223
 test ! -e /nix/var/hexbox/bootstrap-version
 check_boot false 120 B 2223
+
+# Pause init during user setup. Complete an update before init publishes its
+# marker, as can happen when bootstrap's first command boots the machine.
+real_getent=$(command -v getent)
+export real_getent
+cat > /tmp/bin/getent << 'SH'
+#!/bin/sh
+if [ "${PAUSE_INIT:-}" = yes ] && [ ! -f /tmp/resume ]; then
+  touch /tmp/paused
+  while [ ! -f /tmp/resume ]; do sleep 0.05; done
+fi
+exec "$real_getent" "$@"
+SH
+chmod +x /tmp/bin/getent
+PAUSE_INIT=yes timeout 15 /sbin/init &
+init=$!
+timeout 5 /bin/sh -c 'until [ -f /tmp/paused ]; do sleep 0.05; done'
+bootstrap true 300 A
+touch /tmp/resume
+wait "$init"
+test "$(cat /nix/var/hexbox/bootstrap-version)" = A
+test "$(cat /etc/hexbox/idle-enable)" = true
+test "$(cat /etc/hexbox/idle-timeout-seconds)" = 300
+grep -qx 'Port 2222' /etc/ssh/sshd_config
 echo 'guest bootstrap tests passed'
 GUEST
