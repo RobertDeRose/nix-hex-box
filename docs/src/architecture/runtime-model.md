@@ -90,10 +90,12 @@ You never start or stop the machine yourself. The first SSH connection boots
 it ([How Nix reaches the builder](./networking.md) explains how), and the idle
 watchdog inside it shuts it down.
 
-The watchdog checks for open SSH connections every 30 seconds. Once there have
-been none for the idle timeout (five minutes by default), it stops the
-machine. Its log is `/var/log/hexbox-idle.log` inside the machine, which you
-can read with `hb builder logs idle`.
+The watchdog checks for established SSH connections every 30 seconds.
+An active connection or a failed check resets the timer. Each empty check
+counts as 30 seconds, even the first one after a disconnect. With the
+default timeout, the machine stops after about five idle minutes, sometimes
+up to 30 seconds sooner. Read `/var/log/hexbox-idle.log` inside the machine
+with `hb builder logs idle`.
 
 HexBox runs a short command to check that a running guest responds. If that
 fails, it verifies the disk ID before stopping the backing container and

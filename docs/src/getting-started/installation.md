@@ -105,7 +105,10 @@ hb builder test
 builder image, so give it a few minutes. When it finishes, it prints
 `Run hb builder test to verify remote builds.`
 
-`hb builder test` builds a fresh derivation directly on the configured remote
-store. It prints the store URI and exits successfully when the build completes.
+With the default `ssh-ng` protocol, `hb builder test` builds a fresh derivation
+directly in the configured remote store. With [legacy SSH](../operations/verification.md#is-it-working),
+it pings the store and builds on the same guest over SSH. The test prints
+the store URI and exits successfully when the build completes.
+
 For ordinary builds, Nix can choose HexBox for eligible `aarch64-linux` jobs.
 Cached results, requested features and other builders can affect that choice.

@@ -90,15 +90,18 @@ login check succeeds, reset prints the same informational summary as status.
 | `hb builder ssh` | Opens a shell on the builder. Add a command to run just that, for example `hb builder ssh df -h`. |
 | `hb builder gc` | Deletes everything unused from the builder's `/nix` store (`nix-collect-garbage -d`). |
 | `hb builder inspect` | Shows Apple `container`'s raw details about the machine. |
-| `hb builder logs` | Shows the builder's logs; see [Logs](./logs.md). |
+| `hb builder logs boot` | Shows boot output. Use `idle` or `readiness` instead of `boot` for the other [logs](./logs.md). |
 | `hb doctor` | Runs the checks below in order. Skips the host check when exposure is disabled. |
 | `hb doctor runtime` | Checks the runtime and requests a start if unhealthy. |
 | `hb doctor dns` | Checks the three TCP targets above. On failure it requests a runtime start and retries once if that request succeeds. |
 | `hb doctor host` | Checks `host.container.internal` and can request administrator access to restore it. Explicit checks report an error if exposure is disabled. |
 | `hb doctor host 8080` | The same, and also checks the builder can connect to port 8080 on your Mac. |
 
-The `hb builder ssh`, `gc`, and `logs idle` commands connect to the builder,
-so they start it if it's stopped.
+`hb builder ssh`, `hb builder gc` and `hb builder logs idle` connect to the
+guest. They can start it and apply pending configuration changes. So can
+`hb doctor dns` and, when exposure is enabled, `hb doctor host`. Running
+`hb doctor` includes these checks. Use `hb builder status` to observe the
+builder without starting it.
 
 ## Without `hb`
 

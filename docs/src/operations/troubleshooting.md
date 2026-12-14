@@ -19,16 +19,17 @@ Nix daemon doesn't look. HexBox checks your `PATH`, `/opt/homebrew/bin`,
 globally (`mise use -g container`). Otherwise, set `containerBinary` to the
 command's full path.
 
-## "could not create the builder's SSH keys" during a switch
+## "could not refresh SSH keys and known_hosts" during a switch
 
-Each switch creates the builder's SSH keys if they're missing, and this one
-couldn't. Run the key script yourself to see the error:
+Check the directory in the error message. It is the configured
+`workingDirectory`, normally `~/.local/state/hb` for the runtime owner.
+Check that `services.container-builder.user` names the account that runs
+`container` and that this account can read the existing keys and write to
+the directory. Correct any access problems, then repeat the switch.
 
-```bash
-~/.local/state/hb/bootstrap-keys.sh
-```
-
-The usual cause is that HexBox can't write to `~/.local/state/hb`.
+The first switch refreshes the keys before installing `bootstrap-keys.sh`.
+If a previous switch already installed that helper in the directory, the
+runtime owner can run it there to see more detail.
 
 ## Builds fail with "platform mismatch" or "local builds are disabled"
 
@@ -102,6 +103,13 @@ hb builder ssh stat -c '%a %U:%G' /dev/net/tun
 On M1 and M2 Macs, VM tests run in slow software emulation, and several at
 once overload the builder. Set `maxJobs` to 1 or 2; see
 [Configuration](../getting-started/configuration.md#on-m1-and-m2-macs-keep-maxjobs-low).
+
+## The working directory belongs to another machine
+
+Each builder needs its own state directory. To use the original builder,
+restore its `containerName` and `workingDirectory` together and switch again.
+For a second builder, choose a separate `workingDirectory` and switch.
+Startup and reset both refuse to overwrite another machine's record.
 
 ## Startup cannot verify the machine
 

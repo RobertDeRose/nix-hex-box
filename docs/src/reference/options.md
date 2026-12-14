@@ -25,7 +25,7 @@ people change, and why, see [Configuration](../getting-started/configuration.md)
 | `homeMount` | `"none"` | Whether the builder can see your home folder: `"none"`, `"ro"` (read-only), or `"rw"`. |
 | `containerName` | `"nix-builder"` | The machine's name in Apple `container`. Choose a separate `workingDirectory` for a new name. |
 | `idleShutdown.enable` | `true` | Shuts the builder down when no one is connected. |
-| `idleShutdown.timeoutSeconds` | `300` | How long the builder waits, with no connections, before shutting down. |
+| `idleShutdown.timeoutSeconds` | `300` | Approximate idle time before shutdown. Each check with no SSH connections counts as 30 seconds. |
 
 ## The image
 

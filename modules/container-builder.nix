@@ -552,7 +552,7 @@ in
     idleShutdown.timeoutSeconds = mkOption {
       type = types.ints.positive;
       default = 300;
-      description = "How long the builder may remain idle before the guest powers itself off.";
+      description = "Approximate idle time before shutdown, counted in 30-second checks with no SSH connections.";
     };
 
     cli.completions.enable = mkOption {
