@@ -32,7 +32,12 @@ remote store       ✅ reachable
   builder.
 
 Status never starts the machine or applies pending configuration changes.
-If the guest stops during a check, it stays stopped.
+If the guest stops during a check, it stays stopped. Read the rows to judge
+health. The command can exit successfully even when the machine is `unknown`.
+
+Status tries each login and store probe up to three times, one second apart.
+Each attempt has five seconds to respond, with one more second to terminate.
+A timeout ends retries for that probe and appears as `timed out` in its row.
 
 To test the configured store directly, run:
 
@@ -61,7 +66,8 @@ hb builder repair
    two-second delays between checks are separate. Reset runs one check.
 4. Probe `google.com`, `github.com` and `cache.nixos.org` on TCP port 443.
    Failures are reported as diagnostics and do not prevent the store check.
-5. Verify that Nix on your Mac can reach the configured remote store.
+5. Check the remote store once with the same five-second limit as status.
+   Repair fails if the store is unreachable or times out.
 
 When it succeeds, run `hb builder test`.
 
@@ -74,7 +80,8 @@ hb builder reset
 This deletes the builder machine and creates a new one. It also deletes the
 builder's `/nix` store, so everything it built or downloaded is gone, and the
 next builds start from scratch. Use reset to apply an image change after
-confirming the machine name and saving any guest data you need.
+confirming the machine name and saving any guest data you need. After the
+login check succeeds, reset prints the same informational summary as status.
 
 ## Other commands
 

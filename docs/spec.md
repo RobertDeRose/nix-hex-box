@@ -85,7 +85,9 @@ Context file changes require a version bump.
   runs up to three times during repair and once during reset. Machine starts
   and inter-check delays have separate budgets. Login and store checks in
   status, repair and reset use `container exec` on a running instance.
-  Status cannot boot the guest or apply pending changes.
+  Status cannot boot the guest or apply pending changes. Its login and store
+  probes each allow three attempts. A five-second timeout stops retries for
+  that probe. Repair's final store check has one five-second attempt.
 - `hb builder test` targets the configured store directly with `ssh-ng`.
   With `ssh` it checks the store and builds on the selected guest over SSH.
   Both paths bypass host scheduling and build a fresh derivation without substitution.

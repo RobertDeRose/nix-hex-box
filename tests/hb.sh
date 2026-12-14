@@ -40,6 +40,7 @@ case "$1" in
     exit "${BUILD_RESULT:-0}" ;;
   store)
     echo "store options ${NIX_SSHOPTS:-}" >> "$LOG"
+    if [ "${STALL_STORE:-0}" = 1 ]; then exec sleep 30; fi
     exit "${PING_RESULT:-0}" ;;
   *) exit 2 ;;
 esac
@@ -98,6 +99,18 @@ grep -q 'cannot reach google.com' "$tmp/output"
 grep -q 'Host can reach remote store' "$tmp/output"
 if PING_RESULT=1 hb builder repair > "$tmp/output"; then exit 1; fi
 grep -q 'Host cannot reach remote store' "$tmp/output"
+
+# A timed-out store must not consume three full timeouts or hide the status rows.
+: > "$LOG"
+PING_RESULT=124 hb builder status > "$tmp/output"
+grep -q 'remote store.*timed out' "$tmp/output"
+[ "$(grep -c '^nix store ping ' "$LOG")" -eq 1 ]
+if STALL_STORE=1 timeout 12 bash assets/hb.sh builder repair > "$tmp/output"; then
+  exit 1
+else
+  [ "$?" -eq 1 ]
+fi
+grep -q 'Remote store check timed out' "$tmp/output"
 
 export NIX_CONFIG='builders = ssh-ng://other aarch64-linux'
 hb builder test

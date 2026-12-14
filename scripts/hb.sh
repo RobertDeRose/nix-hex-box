@@ -109,28 +109,29 @@ inspect_container() {
   "$container_timeout" 15 "$container_bin" machine inspect "$container_name" 2> /dev/null || return 1
 }
 
-status_ssh() {
-  /usr/bin/ssh -F "$probe_ssh_config" -o ConnectTimeout=2 "$host_alias" true > /dev/null 2>&1
-}
-
 status_remote_store() {
   # Nix launches its own SSH client. The normal proxy can apply a pending update.
-  NIX_SSHOPTS="-F $probe_ssh_config" nix store ping --store "$remote_store" > /dev/null 2>&1
+  NIX_SSHOPTS="-F $probe_ssh_config" status_with_retries "$1" nix store ping --store "$remote_store"
 }
 
-# Retry a quiet status probe with one second between attempts.
+# Retry quick failures one second apart, stopping on the first timeout.
+# Globals:
+#   container_timeout
 # Arguments:
 #   Attempt count followed by a command and its arguments.
 # Returns:
-#   1 when every attempt failed.
+#   0 on success, 124 on timeout, or 1 when every attempt failed.
 status_with_retries() {
-  local attempts="$1"
+  local remaining="$1"
   shift
-  local remaining="$attempts"
 
   while [ "$remaining" -gt 0 ]; do
-    if "$@"; then
+    if "$container_timeout" -k 1 5 "$@" > /dev/null 2>&1; then
       return 0
+    else
+      case $? in
+        124 | 137) return 124 ;;
+      esac
     fi
     remaining=$((remaining - 1))
     if [ "$remaining" -gt 0 ]; then
@@ -193,17 +194,23 @@ builder::status() {
   esac
 
   if [ "$machine_text" = running ]; then
-    if status_with_retries 3 status_ssh; then
+    if status_with_retries 3 /usr/bin/ssh -F "$probe_ssh_config" -o ConnectTimeout=2 "$host_alias" true; then
       ssh_kind=ok
       ssh_text=ready
+    elif [ "$?" -eq 124 ]; then
+      ssh_kind=fail
+      ssh_text='timed out'
     else
       ssh_kind=pending
       ssh_text=starting
     fi
 
-    if status_with_retries 3 status_remote_store; then
+    if status_remote_store 3; then
       remote_kind=ok
       remote_text=reachable
+    elif [ "$?" -eq 124 ]; then
+      remote_kind=fail
+      remote_text='timed out'
     else
       remote_kind=pending
       remote_text=starting
@@ -427,8 +434,11 @@ builder::repair() {
     print_mark info 'Some external checks failed. Check builder network or proxy settings.'
   fi
 
-  if status_remote_store; then
+  if status_remote_store 1; then
     print_mark ok 'Host can reach remote store'
+  elif [ "$?" -eq 124 ]; then
+    print_mark fail 'Remote store check timed out'
+    repair_failed
   else
     print_mark fail 'Host cannot reach remote store'
     repair_failed
