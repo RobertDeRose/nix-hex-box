@@ -46,7 +46,7 @@ however you like.
 ## Working on HexBox
 
 Edit `scripts/hb.sh` and run `mise run hb:build`. This runs `argc --argc-build`
-and `shfmt -i 2 -s -ci -sr`. Verify with `bash scripts/build-hb.sh --check`.
+and `shfmt -i 2 -s -ci -sr`. Verify with `mise exec -- bash scripts/build-hb.sh --check`.
 Maintain the three completions in `assets/completions/` by hand and run
 `bash tests/completions.sh` with Bash, Zsh and Fish installed.
 

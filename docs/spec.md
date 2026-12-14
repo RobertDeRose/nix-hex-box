@@ -43,8 +43,10 @@ Context file changes require a version bump.
   stop/start cycles.
 - Activation, startup and reset use a root-managed lock and active marker in
   `/private/var/db/hexbox`. Moving the state directory preserves both.
-  A failed key refresh or publication restores the previous entry points
-  and state directory access. System SSH includes the configuration
+  On a failed key refresh or publication, activation attempts to restore
+  the previous entry points and state directory access. A failed file
+  restoration leaves a backup at the reported location.
+  System SSH includes the configuration
   published at `/private/var/db/hexbox/ssh_config` with the active marker.
 - Startup rejects an image mismatch. Only `hb builder reset` can replace
   the machine and delete its guest store. The replacement image must be

@@ -89,7 +89,7 @@ Save any guest data you need first.
 - The module is `modules/container-builder.nix`. The flake exports it as both
   `darwinModules.default` and `darwinModules.container-builder`.
 - The `hb` helper's source is `scripts/hb.sh`. `assets/hb.sh` is built from it
-  with `mise run hb:build`. Check it with `bash scripts/build-hb.sh --check`.
+  with `mise run hb:build`. Check it with `mise exec -- bash scripts/build-hb.sh --check`.
 - The website is plain HTML in `site/`. The documentation is a Docusaurus site
   in `docs/`, with its pages in `docs/src`. `mise run pages:build` assembles
   both into `_site/` the way GitHub Pages publishes them, and
