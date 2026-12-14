@@ -73,10 +73,15 @@ grep -q 'exposure is disabled' "$tmp/output"
 if grep -q host.container.internal "$LOG"; then exit 1; fi
 
 export STATE=running BLOCK_GOOGLE=1
-# OpenSSH runs these local commands even if the guest stops after inspection.
-# Only the ordinary configuration is allowed to start a machine.
-printf 'ProxyCommand echo start >> "%s"\n' "$LOG" > "$HB_SSH_CONFIG"
-printf 'ProxyCommand echo probe >> "%s"\n' "$LOG" > "$HB_PROBE_SSH_CONFIG"
+# Keep the proxy pipe open until the command is logged. Redirecting the
+# proxy itself lets OpenSSH see EOF and terminate it before the write.
+cat > "$tmp/proxy" << 'EOF'
+#!/bin/sh
+echo "$1" >> "$LOG"
+EOF
+chmod +x "$tmp/proxy"
+printf 'ProxyCommand "%s/proxy" start\n' "$tmp" > "$HB_SSH_CONFIG"
+printf 'ProxyCommand "%s/proxy" probe\n' "$tmp" > "$HB_PROBE_SSH_CONFIG"
 : > "$LOG"
 hb builder > "$tmp/output"
 HB_REMOTE_STORE=ssh://alternate hb builder status > "$tmp/output"
