@@ -15,6 +15,7 @@ hb_init() {
 
   host_alias=${HB_HOST_ALIAS:?}
   ssh_config=${HB_SSH_CONFIG:?}
+  probe_ssh_config=${HB_PROBE_SSH_CONFIG:?}
   container_bin=${HB_CONTAINER_BIN:?}
   container_timeout=${HB_CONTAINER_TIMEOUT:?}
   container_name=${HB_CONTAINER_NAME:?}
@@ -109,11 +110,12 @@ inspect_container() {
 }
 
 status_ssh() {
-  /usr/bin/ssh -F "$ssh_config" -o BatchMode=yes -o ConnectTimeout=2 "$host_alias" true > /dev/null 2>&1
+  /usr/bin/ssh -F "$probe_ssh_config" -o ConnectTimeout=2 "$host_alias" true > /dev/null 2>&1
 }
 
 status_remote_store() {
-  nix store ping --store "$remote_store" > /dev/null 2>&1
+  # Nix launches its own SSH client. The normal proxy can apply a pending update.
+  NIX_SSHOPTS="-F $probe_ssh_config" nix store ping --store "$remote_store" > /dev/null 2>&1
 }
 
 # Retry a quiet status probe with one second between attempts.

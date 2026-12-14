@@ -31,6 +31,9 @@ remote store       ✅ reachable
   running. They confirm your Mac can log in and that Nix can talk to the
   builder.
 
+Status never starts the machine or applies pending configuration changes.
+If the guest stops during a check, it stays stopped.
+
 To test the configured store directly, run:
 
 ```bash

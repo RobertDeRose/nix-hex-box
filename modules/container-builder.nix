@@ -305,12 +305,11 @@ let
     set -euo pipefail
 
     host_alias=${escapeShellArg cfg.hostAlias}
-    ssh_config=${escapeShellArg "${workDir}/ssh_config_root"}
     timeout_seconds=${escapeShellArg (toString cfg.readiness.timeoutSeconds)}
     interval_seconds=${escapeShellArg (toString cfg.readiness.intervalSeconds)}
     echo "[$(/bin/date)] waiting for SSH readiness on $host_alias" >> ${escapeShellArg readinessLogPath}
     if ${pkgs.coreutils}/bin/timeout -k 1 "$timeout_seconds" ${waitScript} "$interval_seconds" \
-      /usr/bin/ssh -F "$ssh_config" -o "ProxyCommand=${proxyScript} --probe" -o BatchMode=yes -o ConnectTimeout=2 "$host_alias" true >/dev/null 2>&1; then
+      /usr/bin/ssh -F ${probeSshConfig} -o ConnectTimeout=2 "$host_alias" true >/dev/null 2>&1; then
       echo "[$(/bin/date)] SSH is ready on $host_alias" >> ${escapeShellArg readinessLogPath}
       exit 0
     fi
@@ -318,21 +317,25 @@ let
     exit 1
   '';
 
-  userSshConfig = pkgs.writeText "container-builder-ssh-config" ''
-    Host nix-builder ${cfg.hostAlias}
-      HostName ${machineName}
-      User ${cfg.sshUser}
-      Port ${toString cfg.containerPort}
-      IdentityFile ${sshKeyPath}
-      ProxyCommand ${escapeShellArg "${workDir}/proxy.sh"}
-      BatchMode yes
-      StrictHostKeyChecking yes
-      UserKnownHostsFile ${knownHostsPath}
-      LogLevel ERROR
-      ServerAliveInterval 15
-      ServerAliveCountMax 4
-  '';
+  mkSshConfig =
+    proxyCommand:
+    pkgs.writeText "container-builder-ssh-config" ''
+      Host nix-builder ${cfg.hostAlias}
+        HostName ${machineName}
+        User ${cfg.sshUser}
+        Port ${toString cfg.containerPort}
+        IdentityFile ${sshKeyPath}
+        ProxyCommand ${proxyCommand}
+        BatchMode yes
+        StrictHostKeyChecking yes
+        UserKnownHostsFile ${knownHostsPath}
+        LogLevel ERROR
+        ServerAliveInterval 15
+        ServerAliveCountMax 4
+    '';
+  userSshConfig = mkSshConfig (escapeShellArg "${workDir}/proxy.sh");
   rootSshConfig = userSshConfig;
+  probeSshConfig = mkSshConfig "${proxyScript} --probe";
 
   sshWrapperScript = pkgs.writeShellScript "container-builder-ssh-wrapper" ''
     exec ssh -F ${escapeShellArg "${workDir}/ssh_config"} "$@"
@@ -343,6 +346,7 @@ let
 
     export HB_HOST_ALIAS=${escapeShellArg cfg.hostAlias}
     export HB_SSH_CONFIG=${escapeShellArg "${workDir}/ssh_config_root"}
+    export HB_PROBE_SSH_CONFIG=${probeSshConfig}
     export HB_CONTAINER_BIN=${escapeShellArg containerCommand}
     export HB_CONTAINER_TIMEOUT=${escapeShellArg "${pkgs.coreutils}/bin/timeout"}
     export HB_CONTAINER_NAME=${escapeShellArg machineName}

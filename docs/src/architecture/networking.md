@@ -25,9 +25,10 @@ The script:
 3. Runs `container machine run … socat`, which connects SSH straight to the
    SSH server inside the machine.
 
-During repair and reset, the login check looks up the running instance and
-uses `container exec` to connect to it. If the guest stops, the probe fails
-without booting it. The login timeout covers SSH attempts and pauses.
+Status, repair and reset use a separate SSH configuration for login and
+store checks. Its proxy looks up the running instance and connects with
+`container exec`. If the guest stops, the check fails without booting it.
+Repair and reset start the machine explicitly before checking it.
 
 Because the connection goes through `container`, your Mac never needs to know
 the machine's IP address, which changes every time it boots, and no port is

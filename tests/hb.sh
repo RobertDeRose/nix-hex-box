@@ -7,6 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 
 export PATH="$tmp:$PATH" LOG="$tmp/commands"
 export HB_HOST_ALIAS=alternate HB_SSH_CONFIG="$tmp/ssh_config" HB_CONTAINER_NAME=custom
+export HB_PROBE_SSH_CONFIG="$tmp/probe_config"
 export HB_CONTAINER_BIN="$tmp/container" HB_CONTAINER_TIMEOUT=timeout HB_MACHINE_STATUS="$tmp/status"
 export HB_REMOTE_STORE=ssh-ng://alternate HB_EXPOSE_HOST_CONTAINER_INTERNAL=false
 export HB_START_SCRIPT=/usr/bin/true HB_RESET_SCRIPT=/usr/bin/false HB_READINESS_SCRIPT=/usr/bin/true
@@ -37,7 +38,9 @@ case "$1" in
     [ "$2" = --store ] && [ "$3" = ssh-ng://alternate ] &&
       [ "$4" = --builders ] && [ -z "$5" ] || exit 11
     exit "${BUILD_RESULT:-0}" ;;
-  store) exit "${PING_RESULT:-0}" ;;
+  store)
+    echo "store options ${NIX_SSHOPTS:-}" >> "$LOG"
+    exit "${PING_RESULT:-0}" ;;
   *) exit 2 ;;
 esac
 EOF
@@ -70,7 +73,22 @@ grep -q 'exposure is disabled' "$tmp/output"
 if grep -q host.container.internal "$LOG"; then exit 1; fi
 
 export STATE=running BLOCK_GOOGLE=1
+# OpenSSH runs these local commands even if the guest stops after inspection.
+# Only the ordinary configuration is allowed to start a machine.
+printf 'ProxyCommand echo start >> "%s"\n' "$LOG" > "$HB_SSH_CONFIG"
+printf 'ProxyCommand echo probe >> "%s"\n' "$LOG" > "$HB_PROBE_SSH_CONFIG"
+: > "$LOG"
+hb builder > "$tmp/output"
+HB_REMOTE_STORE=ssh://alternate hb builder status > "$tmp/output"
+grep -q 'ssh handshake.*starting' "$tmp/output"
+grep -q 'remote store.*reachable' "$tmp/output"
+if grep -qx start "$LOG"; then exit 1; fi
+[ "$(grep -cx probe "$LOG")" -eq 6 ]
+[ "$(grep -Fxc "store options -F $HB_PROBE_SSH_CONFIG" "$LOG")" -eq 2 ]
+
+: > "$LOG"
 hb builder repair > "$tmp/output"
+grep -Fxq "store options -F $HB_PROBE_SSH_CONFIG" "$LOG"
 grep -q 'cannot reach google.com' "$tmp/output"
 grep -q 'Host can reach remote store' "$tmp/output"
 if PING_RESULT=1 hb builder repair > "$tmp/output"; then exit 1; fi
