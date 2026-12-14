@@ -47,6 +47,9 @@ however you like.
 
 Edit `scripts/hb.sh` and run `mise run hb:build`. This runs `argc --argc-build`
 and `shfmt -i 2 -s -ci -sr`. Verify with `mise exec -- bash scripts/build-hb.sh --check`.
+The generated help comes from the command annotations. The CLI ships with
+the module and has no separate release number, so `hb --version` reports
+`hb unversioned`. Use the HexBox revision in your flake lock to identify it.
 Maintain the three completions in `assets/completions/` by hand and run
 `bash tests/completions.sh` with Bash, Zsh and Fish installed.
 

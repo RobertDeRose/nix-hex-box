@@ -56,6 +56,13 @@ EOF
 chmod +x "$tmp/status" "$tmp/container" "$tmp/nix" "$tmp/ssh"
 hb() { bash assets/hb.sh "$@"; }
 
+[ "$(hb --version)" = 'hb unversioned' ]
+ssh_help=$(hb builder help ssh)
+grep -Fq 'hb builder ssh' <<< "$ssh_help"
+for flag in -h --help -help; do
+  [ "$(hb builder ssh "$flag")" = "$ssh_help" ]
+done
+
 export STATE=stopped
 hb builder > "$tmp/output"
 grep -q stopped "$tmp/output"
@@ -64,6 +71,8 @@ STATE=unknown hb builder status > "$tmp/output"
 grep -q unknown "$tmp/output"
 hb builder logs boot -f -n 5
 grep -Fxq 'machine logs --boot -n 5 --follow custom' "$LOG"
+hb builder logs --follow --lines 6 boot
+grep -Fxq 'machine logs --boot -n 6 --follow custom' "$LOG"
 hb builder logs boot
 grep -Fxq 'machine logs --boot -n 100 custom' "$LOG"
 

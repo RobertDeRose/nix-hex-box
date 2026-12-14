@@ -15,7 +15,7 @@ _hb() {
   subcmd="${COMP_WORDS[2]:-}"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
-    COMPREPLY=($(compgen -W "builder doctor help --help -h --version -V" -- "$cur"))
+    COMPREPLY=($(compgen -W "builder doctor help --help -h" -- "$cur"))
     return 0
   fi
 
@@ -34,8 +34,15 @@ _hb() {
               ;;
           esac
 
-          if [ "$COMP_CWORD" -eq 3 ] && [ "${cur#-}" = "$cur" ]; then
-            COMPREPLY=($(compgen -W "idle readiness boot" -- "$cur"))
+          local targets='idle readiness boot' word
+          for word in "${COMP_WORDS[@]:3:COMP_CWORD-3}"; do
+            if [[ " $targets " == *" $word "* ]]; then
+              targets=''
+              break
+            fi
+          done
+          if [ -n "$targets" ] && [ "${cur#-}" = "$cur" ]; then
+            COMPREPLY=($(compgen -W "$targets" -- "$cur"))
             return 0
           fi
 

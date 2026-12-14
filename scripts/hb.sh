@@ -3,6 +3,7 @@
 set -eo pipefail
 
 # @describe Helper CLI for nix-hex-box container-builder operations
+# @version unversioned
 # @meta binname hb
 
 hb_env_loaded=0
@@ -36,19 +37,10 @@ if [ "$#" -eq 1 ]; then
   esac
 fi
 
+# Only a lone help flag belongs to hb. Pass flags such as "df -h" to SSH.
 if [ "${1:-}" = builder ] && [ "${2:-}" = ssh ] && [ "$#" -eq 3 ]; then
   case "${3:-}" in
-    -h | --help | -help)
-      cat << 'EOF'
-Open an SSH session to the builder
-
-USAGE: hb builder ssh [ARGS]...
-
-ARGS:
-  [ARGS]...
-EOF
-      exit 0
-      ;;
+    -h | --help | -help) set -- builder help ssh ;;
   esac
 fi
 

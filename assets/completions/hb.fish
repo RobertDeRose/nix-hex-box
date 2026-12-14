@@ -25,4 +25,4 @@ end
 
 complete -c hb -n '__hb_builder_logs; and not __fish_seen_subcommand_from idle readiness boot' -a 'idle readiness boot'
 complete -c hb -n __hb_builder_logs -l follow -s f
-complete -c hb -n __hb_builder_logs -l lines -s n -r
+complete -c hb -n __hb_builder_logs -l lines -s n -x
