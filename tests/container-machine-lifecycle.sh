@@ -185,6 +185,32 @@ grep -Fxq "machine create localhost/hexbox-machine:$(cat "$tmp/disk-id") --name 
 [ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
 [ "$(cat "$tmp/live")" = "$bootstrap_version $(cat "$tmp/boot-id")" ]
 
+# A new machine name does not free the original builder's state directory.
+mkdir "$tmp/other" "$tmp/other-state"
+echo missing > "$tmp/other/machine"
+: > "$tmp/other/log"
+cp "$record" "$tmp/original"
+for phase in ready pending "pending:$(cat "$tmp/instance")"; do
+  sed "s/^ready /$phase /" "$tmp/original" > "$record"
+  cp "$record" "$tmp/before"
+  for action in start reset; do
+    fixture="$tmp/other" machine_name=second machine_action="$action" expect_failure
+    grep -q 'workingDirectory' "$tmp/error"
+    cmp "$record" "$tmp/before"
+  done
+done
+echo "$machine_generation $machine_name" > "$record"
+fixture="$tmp/other" machine_name=second expect_failure
+if grep -Eq '^(image |machine (create|rm|stop) )' "$tmp/other/log"; then exit 1; fi
+cp "$tmp/original" "$record"
+fixture="$tmp/other" machine_name=second workdir="$tmp/other-state" lifecycle
+grep -q ' second$' "$tmp/other-state/machine-generation"
+fixture="$tmp/other" machine_name=second machine_action=reset expect_failure
+grep -q 'workingDirectory' "$tmp/error"
+if grep -q '^machine rm ' "$tmp/other/log"; then exit 1; fi
+lifecycle
+cmp "$record" "$tmp/original"
+
 # One transient inspection timeout does not justify stopping the whole service.
 : > "$log"
 touch "$tmp/slow"

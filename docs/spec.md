@@ -33,6 +33,9 @@ Context file changes require a version bump.
 - The default state directory is `/Users/<username>/.local/state/hb`.
 - The builder is a persistent Apple `container machine` named by
   `services.container-builder.containerName`.
+- Each machine name needs a separate `workingDirectory`. Startup and reset
+  reject a record naming another machine, even if the requested machine
+  does not exist.
 - Machine creation uses Apple's normal boot path for first-time user setup;
   startup then proves liveness with a bounded `container machine run ... true`
   probe. Recovery verifies the disk before stopping a running guest. An

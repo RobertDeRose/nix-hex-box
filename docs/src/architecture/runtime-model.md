@@ -39,6 +39,12 @@ Activation, startup and reset share a system-wide lock. If a switch
 finishes before an older request gets the lock, HexBox rejects that request,
 even after a change of `workingDirectory`. Retry with the installed `hb`.
 
+Each machine name needs its own state directory. Changing `containerName`
+doesn't change the default `workingDirectory`. Set both together when
+creating a second builder. If the disk record names another machine,
+startup and reset stop before changing either machine or its record.
+To switch back, restore the original name and directory together.
+
 Reset pulls or builds the replacement before removing the existing machine.
 A failed pull or build leaves the disk intact. Apple's runtime removes machines
 by name, so avoid reusing that name while reset is running.

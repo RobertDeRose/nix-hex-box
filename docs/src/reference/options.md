@@ -23,7 +23,7 @@ people change, and why, see [Configuration](../getting-started/configuration.md)
 | `cpus` | `4` | CPUs for the builder machine. |
 | `memory` | `"1G"` | Memory for the builder machine, for example `"8G"`. |
 | `homeMount` | `"none"` | Whether the builder can see your home folder: `"none"`, `"ro"` (read-only), or `"rw"`. |
-| `containerName` | `"nix-builder"` | The machine's name in Apple `container`. |
+| `containerName` | `"nix-builder"` | The machine's name in Apple `container`. Choose a separate `workingDirectory` for a new name. |
 | `idleShutdown.enable` | `true` | Shuts the builder down when no one is connected. |
 | `idleShutdown.timeoutSeconds` | `300` | How long the builder waits, with no connections, before shutting down. |
 
@@ -68,7 +68,7 @@ These end up in `nix.buildMachines`.
 
 | Option | Default | What it does |
 |---|---|---|
-| `workingDirectory` | `/Users/<owner>/.local/state/hb` | Dedicated state directory. Activation assigns the whole tree to the runtime owner. See [Files HexBox manages](../architecture/generated-files.md). |
+| `workingDirectory` | `/Users/<owner>/.local/state/hb` | Dedicated to one machine name. Activation assigns the whole tree to the runtime owner. See [Files HexBox manages](../architecture/generated-files.md). |
 
 ## Removed options
 

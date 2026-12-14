@@ -4,7 +4,9 @@
 
 # Stop the verified backing container and wait for the machine to stop.
 # Globals:
-#   machine_status, timeout_bin, container_bin, machine_name, disk_id
+#   machine_status, timeout_bin, container_bin, machine_name
+# Arguments:
+#   Expected disk ID.
 # Returns:
 #   1 if ownership cannot be verified or the machine never reports stopped.
 stop_machine() {
@@ -13,7 +15,7 @@ stop_machine() {
     return 0
   fi
   # A failed liveness probe alone is not permission to stop a guest.
-  verify_guest running "$disk_id" || return 1
+  instance=$(verify_guest running "$1") || return 1
   "$timeout_bin" 30 "$container_bin" stop "$instance" > /dev/null 2>&1 || true
   for ((attempt = 0; attempt < 30; attempt++)); do
     if [ "$("$machine_status")" = stopped ]; then
@@ -29,6 +31,8 @@ stop_machine() {
 # recover after a stop, even when the previous run timed out.
 # Globals:
 #   timeout_bin, container_bin, machine_name, machine_boot_retry_delay_seconds
+# Arguments:
+#   Disk ID to verify before stopping a stale boot.
 # Returns:
 #   1 if a stop fails or all three probes fail.
 boot_machine() {
@@ -38,7 +42,7 @@ boot_machine() {
       return 0
     fi
     if [ "$attempt" -lt 3 ]; then
-      stop_machine || return 1
+      stop_machine "$1" || return 1
       sleep "${machine_boot_retry_delay_seconds:-2}"
     fi
   done
@@ -108,9 +112,14 @@ guest_script() {
   "$timeout_bin" 60 "$container_bin" machine run --root -i -n "$machine_name" /bin/sh -s "$@"
 }
 
-# Read the active marker. A matching policy from an earlier boot is still pending.
+# Check the applied policy against the current Linux boot ID.
+# Globals:
+#   bootstrap_version
 # Arguments:
-#   --wait requires the new boot to publish. Otherwise a missing marker means repair.
+#   --wait requires the new boot to publish the requested version.
+# Outputs:
+#   A check prints the active version or nothing if setup is needed.
+#   A successful wait is silent.
 # Returns:
 #   Nonzero for failed transport, failed reads or a missed deadline.
 active_version() {
@@ -141,26 +150,30 @@ GUEST
 # Stop again so the next boot loads the new guest configuration.
 # Globals:
 #   bootstrap_machine
+# Arguments:
+#   Verified disk ID to retain across both stops.
 # Returns:
 #   Exits on any failed transition.
 bootstrap_and_boot() {
-  stop_machine
+  stop_machine "$1"
   "$bootstrap_machine"
-  stop_machine
-  boot_machine
+  stop_machine "$1"
+  boot_machine "$1"
   active_version --wait
 }
 
 # Read identity from one backing container. Another client can start a stopped
 # machine before inspection, so leave an unverified boot alone.
+# Globals:
+#   machine_name, machine_status, timeout_bin, container_bin
 # Arguments:
 #   Initial state and expected disk ID (empty for legacy migration).
 # Outputs:
-#   Sets instance in the caller for a targeted stop or legacy enrollment.
+#   Prints the verified backing container ID.
 # Returns:
 #   Nonzero on a missing marker, mismatch or failed inspection.
 verify_guest() {
-  local path=machine-id expected=$2 actual
+  local path=machine-id expected=$2 actual instance
   if [ -z "$expected" ]; then
     # Legacy host key comments also bind the disk to its original name.
     path=ssh_host_ed25519_key.pub
@@ -169,11 +182,12 @@ verify_guest() {
     expected="$expected $machine_name-host"
   fi
   if [ "$1" = stopped ]; then
-    guest_script < /dev/null || return 1
+    guest_script < /dev/null > /dev/null || return 1
   fi
   instance=$("$machine_status" --instance) || return 1
   if actual=$("$timeout_bin" 60 "$container_bin" exec --user 0:0 "$instance" \
     /bin/cat "/nix/var/hexbox/$path" < /dev/null) && [ "$actual" = "$expected" ]; then
+    printf '%s\n' "$instance"
     return 0
   fi
   echo "hexbox: cannot verify disk identity for $machine_name. Check the machine name and state directory." >&2
@@ -200,9 +214,9 @@ test "$(cat "$1")" = "$2"
 GUEST
 }
 
-# Write one complete record. A pending record can only resume the same setup.
+# Replace the disk record atomically. Pending setup can resume with new settings.
 # Arguments:
-#   Phase (pending, pending with a boot ID, or ready) and disk ID.
+#   Phase (pending, pending with a backing container ID, or ready) and disk ID.
 # Globals:
 #   machine_generation, machine_name
 write_record() {
@@ -216,50 +230,63 @@ write_record() {
   fi
 }
 
-# Classify a record without authorizing any writes to the guest.
+# Read the directory's record before deciding whether to reuse or create a disk.
 # Globals:
-#   machine_generation, machine_name
+#   machine_name, workdir
 # Outputs:
-#   Sets action, disk_id and any enrollment boot ID in reconcile_machine.
+#   Phase and generation followed by any disk and enrollment IDs.
+#   A missing or malformed file yields "absent" or "invalid" respectively.
 # Returns:
-#   Nonzero for missing, foreign, malformed or incompatible records.
+#   Nonzero if the file cannot be read or belongs to another machine.
 read_record() {
-  local record phase generation
-  if [ -f machine-generation ] && record=$(cat machine-generation); then
-    if [ "$record" = "$machine_generation" ] || [ "$record" = "$machine_generation $machine_name" ]; then
-      action=migrate
+  local record phase generation disk_id name enrollment=''
+  local legacy='^([0-9a-f]{64})( (.+))?$'
+  if [ ! -e machine-generation ]; then
+    echo absent
+    return
+  fi
+  if [ ! -f machine-generation ] || ! record=$(cat machine-generation); then
+    echo "hexbox: cannot read $workdir/machine-generation" >&2
+    return 1
+  fi
+  if [[ $record =~ $legacy ]]; then
+    phase=legacy
+    generation=${BASH_REMATCH[1]}
+    name=${BASH_REMATCH[3]:-}
+    disk_id=''
+  else
+    read -r phase disk_id generation name <<< "$record"
+    if ! [[ $disk_id =~ ^[0-9a-f]{32}$ && $generation =~ ^[0-9a-f]{64}$ ]] ||
+      ! [[ $phase =~ ^(ready|pending(:[^[:space:]]+)?)$ ]] ||
+      [ -z "$name" ] || [ "$record" != "$phase $disk_id $generation $name" ]; then
+      echo invalid
       return
     fi
-    read -r phase disk_id generation _ <<< "$record"
-    if [[ $disk_id =~ ^[0-9a-f]{32}$ && $generation =~ ^[0-9a-f]{64}$ ]] &&
-      [ "$record" = "$phase $disk_id $generation $machine_name" ]; then
-      if [ "$generation" != "$machine_generation" ]; then
-        echo "hexbox: image changed for $machine_name. Restore the previous image settings or run 'hb builder reset' to delete its guest store and apply the change." >&2
-        return 1
-      elif [ "$phase" = ready ]; then
-        action=keep
-        return
-      elif [[ $phase == pending || $phase == pending:?* ]]; then
-        action=resume
-        if [[ $phase == pending:* ]]; then enrollment=${phase#pending:}; fi
-        return
-      fi
+    if [[ $phase == pending:* ]]; then
+      enrollment=${phase#pending:}
+      phase=pending
     fi
   fi
-  echo "hexbox: cannot verify $machine_name. Restore its matching machine-generation file or explicitly run 'hb builder reset' to delete its store." >&2
-  return 1
+  if [ -n "$name" ] && [ "$name" != "$machine_name" ]; then
+    echo "hexbox: $workdir belongs to $name. Restore that containerName or choose a separate workingDirectory for $machine_name." >&2
+    return 1
+  fi
+  printf '%s %s %s %s\n' "$phase" "$generation" "$disk_id" "$enrollment"
 }
 
 # Reconcile an existing guest or create a replacement under the lifecycle lock.
 # Globals:
 #   timeout_bin, container_bin, machine_status, machine_name, machine_generation,
-#   bootstrap_version, machine_create_cpus, machine_create_memory, machine_create_home_mount
+#   bootstrap_version, machine_create_cpus, machine_create_memory, machine_create_home_mount,
+#   machine_inspection_retry_delay_seconds. Sets creation_tag for the exit trap.
 # Arguments:
 #   start or reset. Only reset may discard an existing guest.
 # Returns:
 #   Exits on an uncertain inspection or failed transition.
 reconcile_machine() {
-  local state action current_version='' disk_id='' instance='' enrollment=''
+  local state record phase generation disk_id instance enrollment current_version
+  record=$(read_record)
+  read -r phase generation disk_id enrollment <<< "$record"
   if ! "$timeout_bin" 5 "$container_bin" system status > /dev/null 2>&1; then
     "$timeout_bin" 60 "$container_bin" system start --enable-kernel-install > /dev/null
   fi
@@ -271,17 +298,7 @@ reconcile_machine() {
     fi
   fi
 
-  if [ "$state" = missing ] || [ "$1" = reset ]; then
-    action=create
-  else
-    read_record
-  fi
-
-  if [ "$action" = create ]; then
-    if [ -d machine-generation ]; then
-      echo "hexbox: expected a file at $workdir/machine-generation" >&2
-      return 1
-    fi
+  if [[ $1 == reset || ($state == missing && $phase != invalid) ]]; then
     prepare_image
     # Apple create returns only the name. Its snapshot retains the image
     # reference, so a unique local tag binds the instance to this creation.
@@ -309,36 +326,41 @@ reconcile_machine() {
       echo "hexbox: could not save boot identity, recovery will require the disk marker" >&2
     enroll_disk "$instance" "$disk_id"
   else
-    if [ "$state" = running ] && [ "$action" = keep ]; then boot_machine; fi
+    if [ "$phase" = absent ] || [ "$phase" = invalid ]; then
+      echo "hexbox: cannot verify $machine_name. Restore its matching machine-generation file or explicitly run 'hb builder reset' to delete its store." >&2
+      return 1
+    fi
+    if [ "$generation" != "$machine_generation" ]; then
+      echo "hexbox: image changed for $machine_name. Restore the previous image settings or run 'hb builder reset' to delete its guest store and apply the change." >&2
+      return 1
+    fi
+    if [ "$state" = running ] && [ "$phase" = ready ]; then boot_machine "$disk_id"; fi
     if [ -n "$enrollment" ] && [ "$state" = running ] && [ "$("$machine_status" --instance)" = "$enrollment" ]; then
       enroll_disk "$enrollment" "$disk_id"
     else
-      verify_guest "$state" "$disk_id"
+      instance=$(verify_guest "$state" "$disk_id")
     fi
-    if [ "$action" = migrate ]; then
+    if [ "$phase" = legacy ]; then
       disk_id=$(new_disk_id)
       enroll_disk "$instance" "$disk_id"
     fi
     # Identity inspection boots a stopped guest. Restore its prior state so
     # machine set takes effect on the intended boot.
-    if [ "$state" = stopped ]; then stop_machine; fi
+    if [ "$state" = stopped ]; then stop_machine "$disk_id"; fi
     "$timeout_bin" 5 "$container_bin" machine set -n "$machine_name" \
       cpus="$machine_create_cpus" memory="$machine_create_memory" home-mount="$machine_create_home_mount" > /dev/null
-    if [ "$action" != resume ]; then
-      if [ "$state" = stopped ]; then boot_machine; fi
+    if [ "$phase" != pending ]; then
+      if [ "$state" = stopped ]; then boot_machine "$disk_id"; fi
       current_version=$(active_version)
-    fi
-  fi
-  if [ "$current_version" != "$bootstrap_version" ]; then
-    # The previous init can publish the new policy before the final reboot.
-    # Creation and resume already have a pending record with any boot proof.
-    if [ "$action" = keep ] || [ "$action" = migrate ]; then
+      if [ "$current_version" = "$bootstrap_version" ]; then
+        if [ "$phase" = legacy ]; then write_record ready "$disk_id"; fi
+        return 0
+      fi
+      # The previous init can publish the new policy before the final reboot.
       write_record pending "$disk_id"
     fi
-    bootstrap_and_boot
-  elif [ "$action" = keep ]; then
-    return 0
   fi
+  bootstrap_and_boot "$disk_id"
   write_record ready "$disk_id"
 }
 

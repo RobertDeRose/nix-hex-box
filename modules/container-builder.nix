@@ -406,7 +406,7 @@ in
     workingDirectory = mkOption {
       type = types.str;
       default = "/Users/${owner}/.local/state/hb";
-      description = "Dedicated directory for builder keys, scripts, image sources and logs. Activation assigns the whole tree to the runtime owner.";
+      description = "Dedicated directory for one machine's state, keys, scripts, image sources and logs. Use a separate directory for each containerName. Activation assigns the whole tree to the runtime owner.";
     };
 
     user = mkOption {
@@ -429,7 +429,7 @@ in
     containerName = mkOption {
       type = types.str;
       default = "nix-builder";
-      description = "Name of the Apple container machine used for Linux builds.";
+      description = "Name of the Apple container machine used for Linux builds. Choose a new workingDirectory when changing this name.";
     };
 
     imageRepository = mkOption {
