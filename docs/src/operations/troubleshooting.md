@@ -62,9 +62,13 @@ the [custom image requirements](../getting-started/configuration.md#custom-image
 `hb doctor runtime` and `hb builder repair` check service status. If it
 fails, they request `container system start --enable-kernel-install`. A healthy
 status skips that request. If the service is still stuck, stop it and start
-it again when other workloads can be interrupted. If machine inspection
-fails, startup retries once and reports the error without restarting the
-service. Recovery from a failed creation or removal can restart the service.
+it again when other workloads can be interrupted.
+
+HexBox never stops the service to recover one builder. Startup retries an
+inconclusive inspection once. If creation fails, check the error and run
+`hb builder inspect` before retrying. A timed-out creation may still finish.
+During reset, HexBox checks whether a failed removal actually finished and
+retries removal once only if the machine is confirmed stopped.
 
 ## Downloads from cache.nixos.org fail
 
@@ -103,9 +107,9 @@ once overload the builder. Set `maxJobs` to 1 or 2; see
 
 If initial setup failed, fix the reported error and run `hb builder repair`
 with the same image **before stopping the guest**. Until the disk ID is in
-place, HexBox can only retry on the original running container. If creation
-failed or the guest restarted before HexBox could record its identity,
-inspect it with `hb builder inspect`.
+place, HexBox can only retry on the original running container if it saved
+that container's ID. If creation failed or HexBox could not save either
+identifier, inspect the machine with `hb builder inspect`.
 
 Check `containerName` and `workingDirectory`. Restore the original state directory
 or its matching `machine-generation` file from backup. If a different machine

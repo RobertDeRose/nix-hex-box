@@ -36,7 +36,9 @@ Context file changes require a version bump.
 - Machine creation uses Apple's normal boot path for first-time user setup;
   startup then proves liveness with a bounded `container machine run ... true`
   probe. Recovery verifies the disk before stopping a running guest. An
-  inconclusive inspection gets one retry without a service restart.
+  inconclusive inspection gets one retry. Machine errors never trigger
+  a service restart. Creation runs once. Reset retries a failed removal
+  once only if inspection confirms the machine is stopped.
 - The guest `/nix` store lives in the machine's persistent storage and survives
   stop/start cycles.
 - Activation, startup and reset use a root-managed lock and active marker in

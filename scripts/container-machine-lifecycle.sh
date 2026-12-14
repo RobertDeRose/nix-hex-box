@@ -2,16 +2,6 @@
 # Reconcile one machine under an exclusive lock. The Nix wrapper supplies paths,
 # image identity and machine settings. Run with errexit and pipefail enabled.
 
-# Restart the owner's runtime after a failed create or removal.
-# Globals:
-#   timeout_bin, container_bin
-# Returns:
-#   The exit status of system start.
-restart_container_system() {
-  "$timeout_bin" 60 "$container_bin" system stop > /dev/null 2>&1 || true
-  "$timeout_bin" 60 "$container_bin" system start > /dev/null
-}
-
 # Stop the verified backing container and wait for the machine to stop.
 # Globals:
 #   machine_status, timeout_bin, container_bin, machine_name, disk_id
@@ -64,24 +54,18 @@ boot_machine() {
 #   0 only after a successful removal or confirmed absence.
 remove_machine() {
   local attempt output state
+  echo "hexbox: replacing $machine_name and deleting its guest-local /nix store" >&2
+  "$timeout_bin" 30 "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
   for attempt in 1 2; do
-    echo "hexbox: replacing $machine_name and deleting its guest-local /nix store" >&2
-    "$timeout_bin" 30 "$container_bin" machine stop "$machine_name" > /dev/null 2>&1 || true
     if output=$("$timeout_bin" 60 "$container_bin" machine rm "$machine_name" 2>&1); then
       return 0
     fi
-    if state=$("$machine_status") && [ "$state" = missing ]; then
-      return 0
-    fi
-    printf 'hexbox: failed to remove %s\n%s\n' "$machine_name" "$output" >&2
-    if [ "$attempt" = 1 ]; then
-      restart_container_system || return 1
-      state=$("$machine_status") || return 1
-      if [ "$state" = missing ]; then
-        return 0
-      fi
-    fi
+    # Removal may have finished after the timeout. Retry only a stopped machine.
+    state=$("$machine_status") || break
+    if [ "$state" = missing ]; then return 0; fi
+    if [ "$state" != stopped ]; then break; fi
   done
+  printf 'hexbox: failed to remove %s\n%s\n' "$machine_name" "$output" >&2
   return 1
 }
 
@@ -98,31 +82,21 @@ prepare_image() {
   fi
 }
 
-# Retry only after confirmed absence. A failed create followed by an
-# existing name cannot distinguish late success from another creator.
+# A failed create may still finish later. Leave the original error visible
+# and let the next start inspect the machine before deciding what to do.
 # Globals:
-#   timeout_bin, container_bin, creation_tag, machine_name, machine_status,
+#   timeout_bin, container_bin, creation_tag, machine_name,
 #   machine_create_cpus, machine_create_memory, machine_create_home_mount
 # Returns:
-#   1 if the runtime cannot recover or creation does not converge.
+#   1 when creation fails or times out.
 create_machine() {
-  local attempt output state
-  for attempt in 1 2; do
-    if output=$("$timeout_bin" 300 "$container_bin" machine create "$creation_tag" \
-      --name "$machine_name" --cpus "$machine_create_cpus" --memory "$machine_create_memory" \
-      --home-mount "$machine_create_home_mount" 2>&1); then
-      return 0
-    fi
+  local output
+  if ! output=$("$timeout_bin" 300 "$container_bin" machine create "$creation_tag" \
+    --name "$machine_name" --cpus "$machine_create_cpus" --memory "$machine_create_memory" \
+    --home-mount "$machine_create_home_mount" 2>&1); then
     printf 'hexbox: machine create failed for %s\n%s\n' "$machine_name" "$output" >&2
-    if [ "$attempt" = 1 ]; then
-      state=$("$machine_status") || return 1
-      [ "$state" = missing ] || return 1
-      restart_container_system || return 1
-      state=$("$machine_status") || return 1
-      [ "$state" = missing ] || return 1
-    fi
-  done
-  return 1
+    return 1
+  fi
 }
 
 # Run a short script as guest root. Its arguments are fixed paths or hashes.

@@ -32,8 +32,8 @@ however you like.
 ## Limits
 
 - The builder only builds `aarch64-linux`.
-- HexBox depends on Apple's `container`, which is still young and sometimes
-  needs a restart. `hb builder repair` handles the common cases.
+- `hb builder repair` can start Apple's `container` service. Only the
+  operator should restart it because that affects other workloads.
 - On M1 and M2 Macs, NixOS VM tests run in software emulation, because those
   chips can't run virtual machines inside virtual machines.
 - The default image comes from GitHub's container registry, so the first start

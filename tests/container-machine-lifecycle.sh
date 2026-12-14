@@ -52,8 +52,9 @@ start_instance() {
   echo "boot-$$" > boot-id
 }
 case "$1 $2" in
-  "system status" | "system stop" | "machine set") ;;
-  "system start") [ ! -f restart-failure ] ;;
+  "system status") [ ! -f service-down ] ;;
+  "system start") rm -f service-down ;;
+  "machine set") ;;
   "image pull") [ ! -f pull-failure ] ;;
   "image tag") [ ! -f tag-failure ] && echo "$4" > tag ;;
   "image delete") [ "$3" = "$(cat tag)" ] && rm tag ;;
@@ -72,6 +73,7 @@ case "$1 $2" in
     esac ;;
   "machine create")
     [ "$(cat machine)" = missing ] || exit 2
+    if [ -f reject-create ]; then echo 'invalid memory size' >&2; exit 2; fi
     if [ -f hold ]; then
       touch creating
       while [ -f hold ]; do sleep 0.05; done
@@ -108,6 +110,7 @@ case "$1 $2" in
       *) exit 3 ;;
     esac ;;
   "machine rm")
+    if [ -f uncertain-removal ]; then touch slow; exit 1; fi
     if [ -f busy ]; then rm busy; exit 1; fi
     if [ -f cannot-remove ]; then exit 2; fi
     echo missing > machine
@@ -161,9 +164,22 @@ reject_command() {
   fi
 }
 
+# A rejected request cannot justify stopping the owner's other containers.
 echo missing > "$tmp/machine"
-touch "$tmp/delayed"
+touch "$tmp/reject-create"
+machine_create_memory=invalid expect_failure
+grep -q 'invalid memory size' "$tmp/error"
+reject_command 'system stop'
+reject_command 'system start'
+[ "$(grep -c '^machine create ' "$log")" -eq 1 ]
+[ ! -e "$record" ]
+rm "$tmp/reject-create"
+
+: > "$log"
+touch "$tmp/service-down" "$tmp/delayed"
 lifecycle
+grep -Fxq 'system start --enable-kernel-install' "$log"
+reject_command 'system stop'
 grep -Fxq "machine create localhost/hexbox-machine:$(cat "$tmp/disk-id") --name nix-builder --cpus 4 --memory 8G --home-mount none" "$log"
 [ ! -e "$tmp/tag" ]
 [ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
@@ -365,15 +381,20 @@ touch "$tmp/busy" "$tmp/late-remove"
 lifecycle
 [ "$(grep -c '^machine rm ' "$log")" -eq 2 ]
 [ "$(cat "$tmp/machine")" = running ]
+reject_command 'system stop'
 rm "$tmp/late-remove"
-touch "$tmp/cannot-remove" "$tmp/restart-failure"
+touch "$tmp/uncertain-removal"
 : > "$log"
 expect_failure
 [ "$(grep -c '^machine rm ' "$log")" -eq 1 ]
-rm "$tmp/restart-failure"
+reject_command 'system stop'
+reject_command 'machine create'
+rm "$tmp/uncertain-removal"
+touch "$tmp/cannot-remove"
 : > "$log"
 expect_failure
 [ "$(grep -c '^machine rm ' "$log")" -eq 2 ]
+reject_command 'system stop'
 reject_command 'machine create'
 rm "$tmp/cannot-remove"
 rm "$record"
@@ -381,6 +402,8 @@ rm "$record"
 touch "$tmp/late-success"
 : > "$log"
 expect_failure
+reject_command 'system stop'
+[ "$(grep -c '^machine create ' "$log")" -eq 1 ]
 reject_command bootstrap
 [ ! -f "$record" ]
 rm "$tmp/late-success"
