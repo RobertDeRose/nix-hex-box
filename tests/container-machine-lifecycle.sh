@@ -259,13 +259,26 @@ for policy in disabled enabled-300 enabled-600; do
   reject_command 'machine rm'
 done
 
-# A staged policy must not hide a failure between bootstrap and restart.
-touch "$tmp/interrupt"
-expect_failure
-[ "$(cat "$tmp/live")" = "enabled-600 $(cat "$tmp/boot-id")" ]
-rm "$tmp/interrupt"
+# The old init can publish the new policy on the interim boot. Neither a
+# retry nor a rollback may accept that boot as a completed update.
 lifecycle
-[ "$(cat "$tmp/live")" = "$bootstrap_version $(cat "$tmp/boot-id")" ]
+disk=$(cat "$tmp/disk-id")
+for target in "$bootstrap_version" updated; do
+  : > "$log"
+  touch "$tmp/delayed" "$tmp/interrupt"
+  bootstrap_version=updated expect_failure
+  interim=$(cat "$tmp/boot-id")
+  [ "$(cat "$tmp/live")" = "updated $interim" ]
+  [ "$(cat "$record")" = "pending $disk $machine_generation $machine_name" ]
+  rm "$tmp/interrupt" "$tmp/delayed"
+  bootstrap_version="$target" lifecycle
+  [ "$(cat "$tmp/boot-id")" != "$interim" ]
+  [ "$(cat "$tmp/live")" = "$target $(cat "$tmp/boot-id")" ]
+  [ "$(cat "$record")" = "ready $disk $machine_generation $machine_name" ]
+  [ "$(cat "$tmp/disk-id")" = "$disk" ]
+  reject_command 'machine create'
+  reject_command 'machine rm'
+done
 
 # A reachable guest can repair a missing marker. Transport errors are fatal.
 : > "$log"
@@ -410,6 +423,12 @@ if [ "$3" = machine-generation ] && grep -q "^${fail_phase:-ready} " "$2"; then 
 exec /bin/mv "$@"
 EOF
 chmod +x "$tmp/bin/mv"
+: > "$log"
+PATH="$tmp/bin:$PATH" fail_phase=pending bootstrap_version=changed expect_failure
+grep -q '^ready ' "$record"
+if grep -Fxq bootstrap "$log"; then exit 1; fi
+reject_command 'stop '
+
 PATH="$tmp/bin:$PATH" machine_action=reset expect_failure
 grep -q '^pending:' "$record"
 : > "$log"
@@ -454,10 +473,14 @@ for other in start reset; do
     sleep 0.05
   done
   [ -f "$tmp/creating" ]
+  if "$flock_bin" -n -E 42 8 8< "$runtime_dir/lifecycle.lock"; then
+    echo 'Creation released the lifecycle lock early' >&2
+    exit 1
+  else
+    [ "$?" -eq 42 ]
+  fi
   machine_action="$other" lifecycle &
   second=$!
-  sleep 0.2
-  [ "$(grep -c '^machine inspect ' "$log")" -eq 1 ]
   rm "$tmp/hold" "$tmp/creating"
   wait "$first"
   wait "$second"

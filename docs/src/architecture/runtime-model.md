@@ -52,8 +52,9 @@ HexBox reserves a disk ID and creates the machine from a unique local tag
 of the selected image. It checks the tag and running container ID in one
 inspection before writing the disk ID to that container. The temporary tag
 is removed on exit. `hb builder inspect` still shows the creation reference.
-If the disk ID write fails, `hb builder repair` can retry it during the same boot.
-After a restart, repair requires the matching disk ID. A pending record
+If the disk ID write fails, `hb builder repair` can retry it on the same boot
+only if the Mac saved the running instance ID. Otherwise, and after a
+restart, repair requires the matching disk ID on the guest. A pending record
 allows setup to resume only for the original image. Repair reapplies the
 current CPU, memory and home mount settings before rebooting.
 
@@ -65,15 +66,16 @@ An older custom image can require an explicit reset because the new identity
 uses file contents. Confirm the name and save anything you need before resetting.
 
 Changing the SSH user, port, idle settings or guest setup scripts updates the
-machine in place. Bootstrap starts the guest, so HexBox stops it again and
-boots with the new settings. The store survives. HexBox publishes the idle
-flag, timeout and version together. It installs the init wrapper only after
-its dependencies are ready. Boot preparation and bootstrap share a guest
-lock so a delayed boot applies the latest complete policy before starting
-the image services. After setup, startup waits for the requested version
-and the current Linux boot ID in the same marker. A missing version or an
-interrupted SSH update on a verified disk
-triggers setup again, even after a rollback to the previous port or user.
+machine in place. Before bootstrap, HexBox marks the disk as `pending` on
+your Mac. Bootstrap starts the guest with its previous init program. That
+program can read the new settings, so HexBox stops the guest again and
+boots it with the updated program. The store survives.
+
+Boot preparation and bootstrap share a guest lock to keep the idle flag,
+timeout and version consistent. HexBox marks the disk `ready` only after
+the final boot reports the requested version and its Linux boot ID together.
+If setup is interrupted, the next start repeats setup on the verified disk,
+even if you rolled back the settings or the earlier boot reported that version.
 A failed connection still stops repair.
 
 ## Starting and stopping

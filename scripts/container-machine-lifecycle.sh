@@ -356,11 +356,16 @@ reconcile_machine() {
     fi
   fi
   if [ "$current_version" != "$bootstrap_version" ]; then
+    # The previous init can publish the new policy before the final reboot.
+    # Creation and resume already have a pending record with any boot proof.
+    if [ "$action" = keep ] || [ "$action" = migrate ]; then
+      write_record pending "$disk_id"
+    fi
     bootstrap_and_boot
+  elif [ "$action" = keep ]; then
+    return 0
   fi
-  if [ "$action" != keep ]; then
-    write_record ready "$disk_id"
-  fi
+  write_record ready "$disk_id"
 }
 
 # Check the owner's active program before touching a possibly retired directory.

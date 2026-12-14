@@ -48,10 +48,13 @@ Context file changes require a version bump.
   the machine and delete its guest store. The replacement image must be
   available before removal.
 - Guest setup changes restart the same disk after bootstrap to reload init
-  and the watchdog. Readiness requires the current boot ID and policy version.
+  and the watchdog. The host records an in-place update as pending before
+  bootstrap. It marks the disk ready only after the final boot reports
+  its boot ID and the requested policy version.
   A pending record reserves the disk ID before creation. Startup verifies
   a unique local creation tag and the running instance in one inspection.
-  The original boot can retry enrollment. Later boots need the matching
+  A saved instance ID permits retrying enrollment on the original boot.
+  Otherwise, including after a restart, recovery requires the matching
   disk ID and image. Legacy migration verifies the image, host public key
   and name.
 - SSH access uses `proxy.sh` in the configured state directory. The proxy
