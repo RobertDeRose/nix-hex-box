@@ -43,9 +43,9 @@ for upgrade instructions and how to pin a build context.
 ## How Nix uses the builder
 
 The module enables `nix.distributedBuilds` and sets
-`nix.settings.builders-use-substitutes = true` for the host. This lets builders
-download available dependencies from their configured substituters
-(`cache.nixos.org` by default for HexBox), saving a transfer from your Mac.
+`nix.settings.builders-use-substitutes = true` for the host. Builders can
+download dependencies directly from their configured substituters, saving a
+transfer from your Mac. Guest setup sets the substituter to `https://cache.nixos.org/`.
 
 These settings populate HexBox’s entry in `nix.buildMachines`.
 

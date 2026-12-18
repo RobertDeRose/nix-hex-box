@@ -110,13 +110,13 @@ To keep a specific revision together, copy the recipe and its inputs into
 your flake and set `imageBuildContext` as above. For a self-contained recipe,
 use `imageBuildContext = "${pkgs.emptyDirectory}";` to opt out of bundled files.
 
-A Nix path snapshots the directory into the Nix store. Include only build
-inputs and keep secrets out. You can also supply a Nix store reference.
-When upgrading from a quoted host path such as `"/Users/me/builder-image"`,
-replace it with a Nix path such as `./builder-image` before switching.
-HexBox now tracks the files, so you no longer need to bump `nixVersion`
-after editing them. An existing custom build may get a new identity on
-upgrade even if its recipe has not changed.
+Use a Nix path such as `./builder-image` or a Nix store reference. Nix copies
+the directory into the store, so include only build inputs and keep secrets
+out. Editing the files changes the image identity without a `nixVersion` bump.
+
+A quoted host path such as `"/Users/me/builder-image"` fails evaluation
+because Nix cannot track its contents. Replacing it with a Nix path can
+change the image identity even if the recipe stays the same.
 
 After changing image identity, save any guest data you need and run
 `hb builder reset` to apply the change. **Reset deletes the guest store.**

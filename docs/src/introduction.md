@@ -11,7 +11,7 @@ HexBox gives Nix on your Mac a way to build Linux packages. It's a
 `nix-darwin` module that runs a small `aarch64-linux` machine using Apple's
 `container` tool, and tells Nix to send Linux builds there.
 
-You don't manage the machine yourself. The first time Nix needs it, it boots.
+HexBox starts the machine automatically when Nix needs it.
 After roughly five minutes without an SSH connection, it shuts down. An open
 shell keeps it awake. Its `/nix` store survives the next boot.
 

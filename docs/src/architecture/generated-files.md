@@ -46,7 +46,7 @@ again and run `hb builder reset`. A reset deletes the guest store.
 
 A switch retires obsolete launch agents and earlier helpers such as
 `proxy.sh`, `ssh-wrapper.sh`, `bootstrap-machine.sh` and the working directory’s
-SSH configuration copies. The proxy and privileged DNS helper now run from
+SSH configuration copies. The proxy and privileged DNS helper run from
 the Nix store. System SSH uses the configuration under `/private/var/db/hexbox`.
 
 ## Configuration and state
