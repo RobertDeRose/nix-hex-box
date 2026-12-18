@@ -3,7 +3,7 @@
 #   cfg supplies imageRepository, nixVersion, imageContainerfile and imageBuildContext.
 # Returns:
 #   isLocal selects the build mode. generation identifies the disk's image inputs.
-#   context and containerfile are build paths (null and "" for a registry image).
+#   context and containerfile are build paths (both empty for a registry image).
 #   reference is the registry name or the local tag derived from generation.
 cfg:
 let
@@ -49,7 +49,8 @@ let
   );
 in
 {
-  inherit isLocal generation context;
+  inherit isLocal generation;
+  context = if isLocal then context else "";
   containerfile = if isLocal then builtins.toFile "Containerfile" recipe else "";
   reference = if isLocal then "localhost/hexbox-builder:${generation}" else publishedImage;
 }

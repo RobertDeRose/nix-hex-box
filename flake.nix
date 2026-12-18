@@ -38,7 +38,7 @@
           formatter = pkgs.nixfmt;
           checks = pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
             builder-image =
-              assert import ./tests/builder-image.nix;
+              assert import ./tests/builder-image.nix pkgs.emptyDirectory;
               pkgs.writeText "hexbox-image-contract" "ok";
             example =
               let

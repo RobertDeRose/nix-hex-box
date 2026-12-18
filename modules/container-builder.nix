@@ -50,10 +50,7 @@ let
       inherit (cfg) sshUser containerPort idleShutdown;
       inherit idleLog;
       payload = builtins.hashFile "sha256" guestPayload;
-      scripts = builtins.path {
-        path = guestSources;
-        name = "hexbox-guest";
-      };
+      scripts = guestSources;
     }
   );
   image = import ./builder-image.nix cfg;
@@ -82,7 +79,10 @@ let
   '';
 
   idleLog = "/var/log/hexbox-idle.log";
-  guestSources = ../scripts/guest;
+  guestSources = builtins.path {
+    path = ../scripts/guest;
+    name = "hexbox-guest";
+  };
   guestPayload = ../scripts/guest-payload.sh;
   payloadScript = pkgs.writeShellScript "hexbox-guest-payload" ''
     set -euo pipefail
@@ -129,7 +129,7 @@ let
     workdir=${escapeShellArg workDir}
     image_tag=${escapeShellArg image.reference}
     image_containerfile=${escapeShellArg image.containerfile}
-    image_context=${escapeShellArg (if image.isLocal then image.context else "")}
+    image_context=${escapeShellArg image.context}
     guest_payload=${payloadScript}
     guest_sources=${guestSources}
     host_key_path=${escapeShellArg hostKeyPath}

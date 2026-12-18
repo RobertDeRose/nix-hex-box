@@ -1,5 +1,6 @@
 # A registry tag cannot satisfy a local recipe. The source path itself is
 # unstable across flake revisions, so compare content and context separately.
+emptyDirectory:
 let
   versions = (import ../modules/runtime-versions.nix).builderImage;
   alpine = builtins.match "alpine-([0-9.]+)-lix-.*" versions.releaseTag;
@@ -22,6 +23,7 @@ let
   explicit = recipe // {
     imageBuildContext = ../scripts/guest;
   };
+  store = image (recipe // { imageBuildContext = "${emptyDirectory}"; });
   local = image recipe;
 in
 assert alpine != null && builtins.elem "FROM alpine:${builtins.head alpine}" lines;
@@ -29,8 +31,10 @@ assert builtins.elem "ARG LIX_VERSION=${versions.lixVersion}" lines;
 assert builtins.readFile local.containerfile == builtins.readFile recipe.imageContainerfile;
 assert (image base).containerfile == "";
 assert local.isLocal && !(image base).isLocal;
-assert (image base).context == null;
-assert local.context != null;
+assert (image base).context == "";
+assert local.context != "";
+assert store.context == "${emptyDirectory}";
+assert store.generation != local.generation;
 assert builtins.all (file: builtins.pathExists (local.context + "/" + file)) [
   "create-user.sh"
   "hexbox-nix-daemon.sh"
