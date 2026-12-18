@@ -99,9 +99,9 @@ it needs working DNS and internet access. Run:
 hb doctor dns
 ```
 
-It checks TCP port 443 on Google, GitHub and the Nix cache. If any check fails
-it requests a runtime start. It retries the checks once if that request
-succeeds. Check the individual results and your Mac's network, VPN or proxy
+It checks TCP port 443 on Google, GitHub and the Nix cache. If a check fails,
+HexBox checks the runtime before retrying once. It requests service startup
+only if the runtime check fails. Check the individual results and your Mac's network, VPN or proxy
 settings.
 
 ## Builds fail because `pasta` can't open `/dev/net/tun`

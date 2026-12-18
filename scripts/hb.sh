@@ -28,6 +28,7 @@ hb_init() {
   readiness_script=${HB_READINESS_SCRIPT:?}
   expose_host_container_internal=${HB_EXPOSE_HOST_CONTAINER_INTERNAL:?}
   ssh_bin=${HB_SSH_BIN:?}
+  guest_ssh=("$ssh_bin" -F "$ssh_config" "$host_alias")
   idle_log=${HB_IDLE_LOG:?}
   login_probe=${HB_LOGIN_PROBE:?}
   # shellcheck source=/dev/null
@@ -216,24 +217,25 @@ builder::status() {
 
 # Stream a guest, host or boot log using the target's native reader.
 # Globals:
-#   ssh_bin, ssh_config, host_alias, idle_log, readiness_log, container_bin, machine_name
+#   guest_ssh, idle_log, readiness_log, container_bin, machine_name
 # Arguments:
 #   Target, follow flag (0 or 1), and validated line count.
 show_logs() {
   local target="$1"
   local follow="$2"
   local lines="$3"
-  local logfile
+  local -a tail_args=(-n "$lines")
+  if [ "$follow" -eq 1 ]; then tail_args+=(-f); fi
 
   case "$target" in
-    idle)
-      if [ "$follow" -eq 1 ]; then
-        exec "$ssh_bin" -F "$ssh_config" "$host_alias" "tail -n $lines -f $idle_log"
-      else
-        exec "$ssh_bin" -F "$ssh_config" "$host_alias" "tail -n $lines $idle_log"
+    idle) exec "${guest_ssh[@]}" tail "${tail_args[@]}" "$idle_log" ;;
+    readiness)
+      if [ ! -f "$readiness_log" ]; then
+        print_error "Log file not found: $readiness_log"
+        return 1
       fi
+      exec /usr/bin/tail "${tail_args[@]}" "$readiness_log"
       ;;
-    readiness) logfile="$readiness_log" ;;
     boot)
       local -a args=(machine logs --boot -n "$lines")
       if [ "$follow" -eq 1 ]; then
@@ -242,17 +244,18 @@ show_logs() {
       exec "$container_bin" "${args[@]}" "$machine_name"
       ;;
   esac
+}
 
-  if [ ! -f "$logfile" ]; then
-    print_error "Log file not found: $logfile"
-    exit 1
-  fi
-
-  if [ "$follow" -eq 1 ]; then
-    exec /usr/bin/tail -n "$lines" -f "$logfile"
-  else
-    exec /usr/bin/tail -n "$lines" "$logfile"
-  fi
+# Report invalid numeric arguments consistently before launching guest commands.
+# Arguments:
+#   Display name and value.
+require_number() {
+  case "$2" in
+    *[!0-9]* | '')
+      print_error "$1 must be numeric: $2"
+      return 2
+      ;;
+  esac
 }
 
 # @cmd Show builder logs
@@ -263,19 +266,13 @@ builder::logs() {
   hb_init
   local lines="${argc_lines:-100}"
 
-  case "$lines" in
-    *[!0-9]* | '')
-      print_error "Lines must be numeric: $lines"
-      exit 2
-      ;;
-  esac
-
+  require_number Lines "$lines"
   show_logs "${argc_target:?}" "${argc_follow:-0}" "$lines"
 }
 
 # Build a fresh output directly in the configured remote store.
 # Globals:
-#   remote_store, ssh_bin, ssh_config, host_alias, timeout_bin
+#   remote_store, guest_ssh, timeout_bin
 # Returns:
 #   Nix's status, or 124 on timeout.
 run_remote_build_smoke() {
@@ -306,7 +303,7 @@ run_remote_build_smoke() {
     # shellcheck disable=SC2016 # The caller and guest expand different arguments.
     build_args=(
       "$BASH" -ec 'nix store ping --store "$1" </dev/null; shift; exec "$@"'
-      hb "$remote_store" "$ssh_bin" -F "$ssh_config" "$host_alias"
+      hb "$remote_store" "${guest_ssh[@]}"
       'nix build --builders "" --no-link --option substitute false --impure --expr "$(cat)"'
     )
   else
@@ -395,7 +392,7 @@ builder::reset() {
 # @cmd Run nix garbage collection inside the builder
 builder::gc() {
   hb_init
-  exec "$ssh_bin" -F "$ssh_config" "$host_alias" 'nix-collect-garbage -d'
+  exec "${guest_ssh[@]}" 'nix-collect-garbage -d'
 }
 
 # @cmd Show raw container machine inspection data
@@ -409,7 +406,7 @@ builder::inspect() {
 # @arg args~
 builder::ssh() {
   hb_init
-  exec "$ssh_bin" -F "$ssh_config" "$host_alias" "$@"
+  exec "${guest_ssh[@]}" "$@"
 }
 
 # @cmd Run all diagnostics by default, or select a single check
@@ -470,14 +467,9 @@ doctor::dns() {
     return 0
   fi
 
-  print_mark fail 'Builder external reachability failed. Requesting runtime start and retrying.'
-  if ! runtime_start > /dev/null; then
-    exit 1
-  fi
-
-  if ! probe_common_external_domains; then
-    exit 1
-  fi
+  print_mark info 'Retrying external reachability checks.'
+  if ! runtime_status; then runtime_start > /dev/null || return 1; fi
+  probe_common_external_domains
 }
 
 # @cmd Check container access to host.container.internal
@@ -491,12 +483,7 @@ doctor::host() {
     print_error 'host.container.internal exposure is disabled in services.container-builder.exposeHostContainerInternal'
     return 1
   fi
-  case "$port" in
-    *[!0-9]*)
-      print_error "Port must be numeric: $port"
-      return 2
-      ;;
-  esac
+  if [ -n "$port" ]; then require_number Port "$port"; fi
 
   "$start_script" > /dev/null
   if ! probe_container_dns_name host.container.internal; then
@@ -511,19 +498,14 @@ doctor::host() {
     return 0
   fi
 
-  if probe_container_tcp_target host.container.internal "$port"; then
-    print_mark ok "Builder can reach host.container.internal:$port"
-    exit 0
+  if ! probe_container_tcp_target host.container.internal "$port"; then
+    reconcile_host_dns
+    if ! probe_container_tcp_target host.container.internal "$port"; then
+      print_mark fail "Builder cannot reach host.container.internal:$port"
+      return 1
+    fi
   fi
-
-  reconcile_host_dns
-
-  if probe_container_tcp_target host.container.internal "$port"; then
-    print_mark ok "Builder can reach host.container.internal:$port"
-  else
-    print_mark fail "Builder cannot reach host.container.internal:$port"
-    exit 1
-  fi
+  print_mark ok "Builder can reach host.container.internal:$port"
 }
 
 # argc treats groups as help topics. Both groups have a useful default.

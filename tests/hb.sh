@@ -35,7 +35,8 @@ cat > "$tmp/container" << 'EOF'
 #!/bin/sh
 echo "$*" >> "$LOG"
 case "$*" in
-  *host.container.internal*) exit 1 ;;
+  "system status") exit "${SERVICE_DOWN:-0}" ;;
+  *host.container.internal*) exit "${HOST_RESULT:-1}" ;;
   *google.com*)
     if [ -f "$LOG.first" ]; then rm "$LOG.first"; exit 1; fi
     exit "${BLOCK_GOOGLE:-0}" ;;
@@ -114,11 +115,24 @@ if LOGIN_RESULT=1 hb builder reset > "$tmp/output"; then exit 1; fi
 touch "$LOG.first"
 hb doctor dns > "$tmp/output"
 [ "$(grep -c 'TCP:google.com' "$LOG")" -eq 2 ]
+if grep -q '^system start ' "$LOG"; then exit 1; fi
+touch "$LOG.first"
+SERVICE_DOWN=1 hb doctor dns > "$tmp/output"
 grep -Fxq 'system start --enable-kernel-install' "$LOG"
 hb doctor > "$tmp/output"
 grep -q 'Host check skipped' "$tmp/output"
 if hb doctor host > "$tmp/output" 2>&1; then exit 1; fi
 grep -q 'exposure is disabled' "$tmp/output"
+if grep -q host.container.internal "$LOG"; then exit 1; fi
+
+HB_EXPOSE_HOST_CONTAINER_INTERNAL=true HOST_RESULT=0 hb doctor host 8080 > "$tmp/output"
+grep -q 'can reach host.container.internal:8080' "$tmp/output"
+if HB_EXPOSE_HOST_CONTAINER_INTERNAL=true hb doctor host bad > "$tmp/output" 2>&1; then exit 1; fi
+grep -q 'Port must be numeric' "$tmp/output"
+if hb builder logs idle --lines bad > "$tmp/output" 2>&1; then exit 1; fi
+grep -q 'Lines must be numeric' "$tmp/output"
+: > "$LOG"
+if BLOCK_GOOGLE=1 HB_EXPOSE_HOST_CONTAINER_INTERNAL=true HOST_RESULT=0 hb doctor > "$tmp/output"; then exit 1; fi
 if grep -q host.container.internal "$LOG"; then exit 1; fi
 
 export STATE=running BLOCK_GOOGLE=1

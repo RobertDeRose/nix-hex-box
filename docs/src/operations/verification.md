@@ -95,7 +95,7 @@ login check succeeds, reset prints the same informational summary as status.
 | `hb builder logs boot` | Shows boot output. Use `idle` or `readiness` instead of `boot` for the other [logs](./logs.md). |
 | `hb doctor` | Runs the checks below in order and stops at the first failure. Skips the host check when exposure is disabled. |
 | `hb doctor runtime` | Checks the runtime and requests a start if unhealthy. |
-| `hb doctor dns` | Checks the three TCP targets above. On failure it requests a runtime start and retries once if that request succeeds. |
+| `hb doctor dns` | Checks the three TCP targets above. Retries once on failure and requests a runtime start only if the service check fails. |
 | `hb doctor host` | Checks `host.container.internal` and can request administrator access to restore it. Explicit checks report an error if exposure is disabled. |
 | `hb doctor host 8080` | The same, and also checks the builder can connect to port 8080 on your Mac. |
 
