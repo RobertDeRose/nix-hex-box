@@ -11,8 +11,8 @@
 : "${timeout_bin:?}" "${container_bin:?}" "${machine_name:?}" "${jq_bin:?}"
 # shellcheck source=/dev/null
 source "${runtime_lib:?}"
-: "${inspect_seconds:?}"
-if inspection=$("$timeout_bin" --foreground "$inspect_seconds" "$container_bin" machine inspect "$machine_name" 2>&1); then
+: "${probe_seconds:?}"
+if inspection=$("$timeout_bin" --foreground "$probe_seconds" "$container_bin" machine inspect "$machine_name" 2>&1); then
   # The filter uses jq variables supplied by --arg.
   # shellcheck disable=SC2016
   "$jq_bin" --slurp --exit-status --raw-output --arg mode "${1:-}" --arg name "$machine_name" --arg image "${2:-}" '

@@ -52,7 +52,7 @@ used `--rebuild` or `--check`. Nix never sends those to a remote builder.
 
 ## The builder never becomes reachable
 
-`hb builder repair` stops at "SSH handshake failed", or builds hang and then
+`hb builder repair` reports a failed SSH handshake, or builds hang and then
 fail. Look at what the machine did as it started:
 
 ```bash
@@ -96,10 +96,9 @@ it needs working DNS and internet access. Run:
 hb doctor dns
 ```
 
-It checks TCP port 443 on Google, GitHub and the Nix cache. If a check fails,
-HexBox checks the runtime before retrying once. It requests service startup
-only if the runtime check fails. Check the individual results and your Mac's network, VPN or proxy
-settings.
+HexBox starts the builder and checks TCP port 443 on Google, GitHub and the
+Nix cache. If a target is unreachable, it repeats the three probes once.
+Check the individual results and your Mac's network, VPN or proxy settings.
 
 ## Builds fail because `pasta` can't open `/dev/net/tun`
 

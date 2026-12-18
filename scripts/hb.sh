@@ -9,13 +9,15 @@ set -eo pipefail
 # @flag -h --help Show command help
 # @flag -V --version Show the CLI source version
 
+network_seconds=10
+
 # Load the module's bindings only when a command needs them.
 # Globals:
-#   HB_HOST_ALIAS, HB_SSH_CONFIG, HB_PROBE_SSH_CONFIG, HB_CONTAINER_BIN,
-#   HB_TIMEOUT_BIN, HB_CONTAINER_NAME, HB_RECONCILE_HOST_CONTAINER_INTERNAL,
-#   HB_READINESS_LOG, HB_REMOTE_STORE, HB_START_SCRIPT, HB_MACHINE_STATUS,
-#   HB_RESET_SCRIPT, HB_READINESS_SCRIPT, HB_EXPOSE_HOST_CONTAINER_INTERNAL,
-#   HB_SSH_BIN, HB_IDLE_LOG, HB_LOGIN_PROBE, HB_RUNTIME_LIB
+#   HB_* supplies host_alias, ssh_config, probe_ssh_config, container_bin,
+#   timeout_bin, machine_name, reconcile_host_container_internal, readiness_log,
+#   remote_store, start_script, machine_status, reset_script, readiness_script,
+#   expose_host_container_internal, ssh_bin, idle_log and login_probe.
+#   Sets guest_ssh and loads the shared runtime commands and deadlines.
 # Returns:
 #   Exits if any required binding is absent.
 hb_init() {
@@ -39,7 +41,7 @@ hb_init() {
   login_probe=${HB_LOGIN_PROBE:?}
   # shellcheck source=/dev/null
   source "${HB_RUNTIME_LIB:?}"
-  network_seconds=10
+  : "${probe_seconds:?}" "${command_seconds:?}"
 }
 
 # Only a lone help flag belongs to hb. Pass flags such as "df -h" to SSH.
@@ -76,7 +78,7 @@ print_state_row() {
 }
 
 inspect_container() {
-  "$timeout_bin" 15 "$container_bin" machine inspect "$machine_name"
+  "$timeout_bin" "$probe_seconds" "$container_bin" machine inspect "$machine_name"
 }
 
 # Use the probe config so Nix cannot start a guest or apply pending changes.
@@ -92,7 +94,7 @@ status_remote_store() {
 
 # Retry quick failures one second apart, stopping on the first timeout.
 # Globals:
-#   timeout_bin
+#   timeout_bin, probe_seconds
 # Arguments:
 #   Attempt count followed by a command and its arguments.
 # Returns:
@@ -102,7 +104,7 @@ status_with_retries() {
   shift
 
   while [ "$remaining" -gt 0 ]; do
-    if "$timeout_bin" -k 1 5 "$@" > /dev/null 2>&1; then
+    if "$timeout_bin" -k 1 "$probe_seconds" "$@" > /dev/null 2>&1; then
       return 0
     else
       case $? in
@@ -125,45 +127,30 @@ status_with_retries() {
 #   1 if any target is unreachable.
 probe_common_external_domains() {
   local failed=0
-  local domains
   local domain
-
-  domains=(google.com github.com cache.nixos.org)
-  for domain in "${domains[@]}"; do
-    if probe_container_tcp_target "$domain" 443; then
-      print_mark ok "Builder machine can reach $domain:443"
-    else
-      print_mark fail "Builder machine cannot reach $domain:443"
-      failed=1
-    fi
+  for domain in google.com github.com cache.nixos.org; do
+    probe_row "$domain:443" reachable fail unreachable probe_container_tcp_target "$domain" 443 || failed=1
   done
-
-  if [ "$failed" -ne 0 ]; then
-    return 1
-  fi
+  return "$failed"
 }
 
 # Show a diagnostic result without conflating quick failures with timeouts.
 # Arguments:
-#   Label, success text, failure text and probe command with its arguments.
+#   Label, success text, failure state and text, then the probe and its arguments.
 # Outputs:
 #   A health row on stdout.
 # Returns:
 #   Nonzero when the row warrants a repair suggestion.
 probe_row() {
-  local label=$1 success=$2 failure=$3
-  shift 3
+  local label=$1 success=$2 failure_state=$3 failure=$4
+  shift 4
   if "$@"; then
     print_state_row "$label" ok "$success"
     return 0
   elif [ "$?" -eq 124 ]; then
     print_state_row "$label" fail 'timed out'
   else
-    if [ "$failure" = starting ]; then
-      print_state_row "$label" pending "$failure"
-    else
-      print_state_row "$label" fail "$failure"
-    fi
+    print_state_row "$label" "$failure_state" "$failure"
   fi
   return 1
 }
@@ -196,8 +183,8 @@ builder::status() {
       ;;
   esac
   if [ "$state" = running ]; then
-    probe_row 'ssh handshake' ready starting status_with_retries 3 "$login_probe" || needs_repair=1
-    probe_row 'remote store' reachable starting status_remote_store 3 || needs_repair=1
+    probe_row 'ssh handshake' ready pending starting status_with_retries 3 "$login_probe" || needs_repair=1
+    probe_row 'remote store' reachable pending starting status_remote_store 3 || needs_repair=1
   else
     print_state_row 'ssh handshake' skip 'not checked'
     print_state_row 'remote store' skip 'not checked'
@@ -268,14 +255,13 @@ builder::logs() {
 
 # Build a fresh output directly in the configured remote store.
 # Globals:
-#   remote_store, guest_ssh, timeout_bin
+#   remote_store, guest_ssh, timeout_bin, command_seconds
 # Outputs:
 #   Test target and Nix output, with failures on stderr.
 # Returns:
 #   Nix's status, or 124 on timeout.
 run_remote_build_smoke() {
   local expr
-  local smoke_timeout_seconds=60
   local status
   local -a build_args
 
@@ -310,14 +296,14 @@ run_remote_build_smoke() {
   fi
 
   # Bound the entire Nix process group, including a stalled SSH proxy.
-  if "$timeout_bin" -k 1 "$smoke_timeout_seconds" "${build_args[@]}" <<< "$expr"; then
+  if "$timeout_bin" -k 1 "$command_seconds" "${build_args[@]}" <<< "$expr"; then
     return 0
   else
     status=$?
   fi
 
   if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
-    print_error "Remote build smoke test timed out after ${smoke_timeout_seconds}s"
+    print_error "Remote build smoke test timed out after ${command_seconds}s"
     return 124
   fi
 
@@ -354,23 +340,17 @@ builder::repair() {
   local state
   state=$("$machine_status") || state=unknown
   if [ "$state" != running ]; then
-    print_mark fail "Builder machine state: $state"
+    print_state_row 'builder machine' fail "$state"
     repair_failed
   fi
-  print_mark ok 'Builder machine running'
-
-  if "$readiness_script"; then
-    print_mark ok 'SSH handshake succeeded'
-  else
-    print_mark fail 'SSH handshake failed'
-    repair_failed
-  fi
+  print_state_row 'builder machine' ok "$state"
+  probe_row 'ssh handshake' ready fail failed "$readiness_script" || repair_failed
 
   if ! probe_common_external_domains; then
     print_mark info 'Some external checks failed. Check builder network or proxy settings.'
   fi
 
-  probe_row 'remote store' reachable unreachable status_remote_store 1 || repair_failed
+  probe_row 'remote store' reachable fail unreachable status_remote_store 1 || repair_failed
 
   print_mark info 'Run hb builder test to verify remote builds.'
 }
@@ -428,7 +408,7 @@ probe_container_tcp_target() {
   local host="$1"
   local port="$2"
 
-  machine_run "$network_seconds" socat - "TCP:$host:$port,connect-timeout=5" < /dev/null > /dev/null 2>&1
+  machine_run "$network_seconds" socat - "TCP:$host:$port,connect-timeout=$probe_seconds" < /dev/null > /dev/null 2>&1
 }
 
 # @cmd Check and recover Apple container runtime
@@ -438,7 +418,7 @@ doctor::runtime() {
   if ensure_runtime; then
     print_mark ok 'Apple container runtime is available'
   else
-    print_error 'Apple container runtime recovery failed'
+    print_mark fail 'Apple container runtime recovery failed'
     return 1
   fi
 }
@@ -478,7 +458,6 @@ doctor::dns() {
   fi
 
   print_mark info 'Retrying external reachability checks.'
-  ensure_runtime || return 1
   probe_common_external_domains
 }
 

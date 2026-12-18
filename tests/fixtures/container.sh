@@ -152,6 +152,10 @@ case "$1 $2" in
     done
     if [ "$(cat machine)" = stopped ]; then
       start_instance
+      if [ -f swap-after-boot ]; then
+        echo "$machine_name-replacement" > instance
+        echo replacement-boot > boot-id
+      fi
       if [ -f delayed ] && [ "$1" = true ]; then
         rm delayed
         (
@@ -168,15 +172,11 @@ case "$1 $2" in
         guest_shell "$@"
         ;;
       */bin/sh\ -s)
-        if read -r policy; then
-          echo bootstrap >> log
-          echo "$policy" > version
-          if [ -f delayed ]; then echo "$policy $(cat boot-id)" > live; fi
-          [ ! -f interrupt ]
-        elif [ -f swap-after-boot ]; then
-          echo "$machine_name-replacement" > instance
-          echo replacement-boot > boot-id
-        fi
+        read -r policy
+        echo bootstrap >> log
+        echo "$policy" > version
+        if [ -f delayed ]; then echo "$policy $(cat boot-id)" > live; fi
+        [ ! -f interrupt ]
         ;;
       *true) ;;
       *) exit 3 ;;

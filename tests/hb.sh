@@ -39,6 +39,7 @@ cat > "$tmp/container" << 'EOF'
 echo "$*" >> "$LOG"
 case "$*" in
   "system status") exit "${SERVICE_DOWN:-0}" ;;
+  "system start --enable-kernel-install") exit "${START_RESULT:-0}" ;;
   *host.container.internal*) exit "${HOST_RESULT:-1}" ;;
   *google.com*)
     if [ -f "$LOG.first" ]; then rm "$LOG.first"; exit 1; fi
@@ -125,10 +126,12 @@ if LOGIN_RESULT=1 hb builder reset > "$tmp/output"; then exit 1; fi
 touch "$LOG.first"
 hb doctor dns > "$tmp/output"
 [ "$(grep -c 'TCP:google.com' "$LOG")" -eq 2 ]
-if grep -q '^system start ' "$LOG"; then exit 1; fi
-touch "$LOG.first"
-SERVICE_DOWN=1 hb doctor dns > "$tmp/output"
+[ "$(grep -cx startup "$LOG")" -eq 1 ]
+if grep -q '^system ' "$LOG"; then exit 1; fi
+SERVICE_DOWN=1 hb doctor runtime > "$tmp/output"
 grep -Fxq 'system start --enable-kernel-install' "$LOG"
+if SERVICE_DOWN=1 START_RESULT=1 hb doctor runtime > "$tmp/output"; then exit 1; fi
+grep -q 'runtime recovery failed' "$tmp/output"
 hb doctor > "$tmp/output"
 grep -q 'Host check skipped' "$tmp/output"
 if hb doctor host > "$tmp/output" 2>&1; then exit 1; fi
@@ -157,13 +160,10 @@ printf 'ProxyCommand "%s/proxy" start\n' "$tmp" > "$HB_SSH_CONFIG"
 printf 'ProxyCommand "%s/proxy" probe\n' "$tmp" > "$HB_PROBE_SSH_CONFIG"
 for protocol in ssh-ng ssh; do
   : > "$LOG"
-  if [ "$protocol" = ssh-ng ]; then
-    hb builder > "$tmp/output"
-  else
-    HB_REMOTE_STORE=ssh://alternate hb builder status > "$tmp/output"
-  fi
-  grep -q 'ssh handshake.*starting' "$tmp/output"
-  grep -q 'remote store.*reachable' "$tmp/output"
+  HB_REMOTE_STORE="$protocol://alternate" hb builder status > "$tmp/output"
+  grep -Fxq "nix store ping --store $protocol://alternate" "$LOG"
+  grep -q 'ssh handshake.*⏳ starting' "$tmp/output"
+  grep -q 'remote store.*✅ reachable' "$tmp/output"
   if grep -Eq '^(start|startup)$' "$LOG"; then exit 1; fi
   grep -qx probe "$LOG"
   [ "$(grep -Fxc "store options -F $HB_PROBE_SSH_CONFIG" "$LOG")" -eq 1 ]
@@ -171,16 +171,17 @@ done
 
 : > "$LOG"
 if LOGIN_RESULT=1 hb builder repair > "$tmp/output"; then exit 1; fi
+grep -q 'ssh handshake.*❌ failed' "$tmp/output"
 [ "$(grep -cx readiness "$LOG")" -eq 1 ]
 [ "$(grep -cx startup "$LOG")" -eq 1 ]
 if grep -q '^nix store' "$LOG"; then exit 1; fi
 : > "$LOG"
 hb builder repair > "$tmp/output"
 grep -Fxq "store options -F $HB_PROBE_SSH_CONFIG" "$LOG"
-grep -q 'cannot reach google.com' "$tmp/output"
-grep -q 'remote store.*reachable' "$tmp/output"
+grep -q 'google[.]com:443.*❌ unreachable' "$tmp/output"
+grep -q 'remote store.*✅ reachable' "$tmp/output"
 if PING_RESULT=1 hb builder repair > "$tmp/output"; then exit 1; fi
-grep -q 'remote store.*unreachable' "$tmp/output"
+grep -q 'remote store.*❌ unreachable' "$tmp/output"
 
 # A timed-out store must not consume three full timeouts or hide the status rows.
 : > "$LOG"

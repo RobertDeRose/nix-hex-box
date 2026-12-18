@@ -8,13 +8,13 @@
 
 # shellcheck source=/dev/null
 source "${runtime_lib:?}"
-: "${run_cmd:?}" "${exec_cmd:?}" "${inspect_seconds:?}"
+: "${run_cmd:?}" "${exec_cmd:?}" "${probe_seconds:?}"
 proxy_wait_seconds=30
 
 # Forward the SSH byte stream, starting the machine only for ordinary connections.
 # Globals:
-#   container_bin, container_port, machine_name, machine_status, start_container,
-#   timeout_bin, wait_script
+#   container_port, machine_status, start_container, timeout_bin, wait_script,
+#   run_cmd, exec_cmd, probe_seconds, proxy_wait_seconds
 # Arguments:
 #   --probe restricts the connection to an already running instance.
 # Returns:
@@ -31,8 +31,8 @@ run_proxy() {
     exit 1
   fi
   if ! "$timeout_bin" -k 1 "$proxy_wait_seconds" "$wait_script" 1 \
-    "$timeout_bin" --foreground "$inspect_seconds" "${run_cmd[@]}" \
-    socat - "$target,connect-timeout=5" < /dev/null > /dev/null 2>&1; then
+    "$timeout_bin" --foreground "$probe_seconds" "${run_cmd[@]}" \
+    socat - "$target,connect-timeout=$probe_seconds" < /dev/null > /dev/null 2>&1; then
     echo "hexbox: builder SSH did not become ready; run 'hb builder repair' and inspect readiness logs" >&2
     exit 1
   fi

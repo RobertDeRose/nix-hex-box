@@ -16,12 +16,15 @@
 source "${guest_sources:?}/layout.sh"
 # shellcheck source=/dev/null
 source "${runtime_lib:?}"
-: "${inspect_seconds:?}" "${command_seconds:?}"
+: "${command_seconds:?}"
 : "${host_key_path:?}" "${legacy_host_public_key:?}" "${disk_marker:?}" "${active_marker:?}"
 
+lock_seconds=600
+create_seconds=300
 stop_seconds=30
 cleanup_seconds=30
-create_seconds=300
+settings_seconds=5
+activation_seconds=30
 
 # Stop the verified backing container and wait for the machine to stop.
 # Globals:
@@ -135,7 +138,7 @@ guest_script() {
 
 # Check the applied policy against the current Linux boot ID.
 # Globals:
-#   bootstrap_version, active_marker
+#   bootstrap_version, active_marker, activation_seconds
 # Arguments:
 #   --wait requires the new boot to publish the requested version.
 # Outputs:
@@ -144,11 +147,11 @@ guest_script() {
 # Returns:
 #   Nonzero for failed transport, failed reads or a missed deadline.
 active_version() {
-  guest_script "$active_marker" /proc/sys/kernel/random/boot_id "$bootstrap_version" "${1:-check}" << 'GUEST'
+  guest_script "$active_marker" /proc/sys/kernel/random/boot_id "$bootstrap_version" "${1:-check}" "$activation_seconds" << 'GUEST'
 set -eu
 boot_id=$(cat "$2")
 test -n "$boot_id"
-remaining=30
+remaining=$5
 while true; do
   marker=
   if [ -e "$1" ]; then marker=$(cat "$1"); fi
@@ -274,7 +277,7 @@ write_record() {
 # Returns:
 #   Nonzero if the record cannot be read or belongs to another machine.
 read_record() {
-  local record name extra
+  local record name generation_pattern='^[0-9a-f]{64}$'
   phase=absent
   disk_id=''
   generation=''
@@ -286,16 +289,16 @@ read_record() {
   fi
   # Released builders wrote only a generation. Retire this migration when
   # upgrades from those builders no longer need to preserve their disks.
-  if [[ $record =~ ^[0-9a-f]{64}$ ]]; then
+  if [[ $record =~ $generation_pattern ]]; then
     phase=legacy
     generation=$record
     return 0
   fi
-  read -r phase disk_id generation name enrollment extra <<< "$record"
-  if ! valid_disk_id "$disk_id" || ! [[ $generation =~ ^[0-9a-f]{64}$ ]] ||
+  read -r phase disk_id generation name enrollment _ <<< "$record"
+  if ! valid_disk_id "$disk_id" || ! [[ $generation =~ $generation_pattern ]] ||
     ! [[ $phase =~ ^(ready|pending)$ ]] || [ -z "$name" ] ||
     [ "$record" != "$phase $disk_id $generation $name${enrollment:+ $enrollment}" ] ||
-    [[ -n $extra || ($phase == ready && -n $enrollment) ]]; then
+    [[ $phase == ready && -n $enrollment ]]; then
     phase=invalid
     return 0
   fi
@@ -367,7 +370,7 @@ replace_machine() {
 # Identify the current disk before changing its settings. Only the original
 # creation boot may finish enrollment without an existing marker.
 # Globals:
-#   phase, enrollment, machine_status. Updates disk_id during migration.
+#   phase, enrollment, machine_status, command_seconds. Updates disk_id during migration.
 # Arguments:
 #   Machine state before inspection.
 # Returns:
@@ -375,7 +378,9 @@ replace_machine() {
 identify_disk() {
   local instance
   if [ "$1" = stopped ]; then
-    guest_script < /dev/null > /dev/null
+    # Boot once with the old settings to read the marker. Changing settings
+    # or stopping the guest for a retry must wait for proof of ownership.
+    machine_run "$command_seconds" true < /dev/null > /dev/null
   elif [ "$phase" = ready ]; then
     boot_machine "$disk_id"
   fi
@@ -393,7 +398,7 @@ identify_disk() {
 # Reuse a verified disk or resume incomplete setup under the lifecycle lock.
 # Globals:
 #   phase, disk_id, generation, machine_generation, machine_name, bootstrap_version,
-#   timeout_bin, container_bin, inspect_seconds and the machine_create_* resource settings.
+#   timeout_bin, container_bin, settings_seconds and the machine_create_* resource settings.
 # Arguments:
 #   Inspected machine state.
 # Returns:
@@ -405,9 +410,8 @@ reuse_machine() {
     return 1
   fi
   identify_disk "$state"
-  # Inspection booted a stopped disk with its previous resource settings.
   if [ "$state" = stopped ]; then stop_machine "$disk_id"; fi
-  "$timeout_bin" "$inspect_seconds" "$container_bin" machine set -n "$machine_name" \
+  "$timeout_bin" "$settings_seconds" "$container_bin" machine set -n "$machine_name" \
     cpus="$machine_create_cpus" memory="$machine_create_memory" home-mount="$machine_create_home_mount" > /dev/null
   if [ "$phase" = pending ]; then
     finish_setup "$disk_id"
@@ -464,7 +468,6 @@ reconcile_machine() {
 
 # Check the owner's active program before touching a possibly retired directory.
 exec 9< "$runtime_dir/lifecycle.lock"
-lock_seconds=600
 "$flock_bin" -w "$lock_seconds" 9
 if [ "$(cat "$runtime_dir/active-machine")" != "$machine_request" ]; then
   echo "hexbox: stale or missing active configuration. Retry with the currently installed hb." >&2
