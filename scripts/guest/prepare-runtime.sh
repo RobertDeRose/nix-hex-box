@@ -1,6 +1,8 @@
 #!/bin/sh
-# Prepare the build users and devices on every guest boot.
+# Prepare build users and devices, start the requested idle policy and publish
+# the active version for this boot. The host prepends the guest layout.
 set -eu
+: "${setup_lock:?}" "${boot_policy:?}" "${setup_pending:?}" "${active_marker:?}" "${watchdog:?}" "${idle_log:?}"
 
 build_group=nixbld
 if ! getent group "$build_group" > /dev/null 2>&1; then
@@ -64,18 +66,23 @@ fi
 
 # Bootstrap may have changed the policy while the build users were created.
 # Hold its lock from the policy read through publication of the active version.
-exec 9> /nix/var/hexbox/setup.lock
+exec 9> "$setup_lock"
 flock -x 9
-read -r idle_enable timeout_seconds bootstrap_version < /etc/hexbox/boot-policy
-printf '%s\n' "$timeout_seconds" > /etc/hexbox/idle-timeout-seconds
-printf '%s\n' "$idle_enable" > /etc/hexbox/idle-enable
-if [ -e /nix/var/hexbox/setup-incomplete ]; then
-  rm -f /nix/var/hexbox/bootstrap-version
+read -r idle_enable timeout_seconds bootstrap_version < "$boot_policy"
+# Older image init programs check this flag. Retire it before handing off
+# so a migrated disk never starts two watchdogs.
+rm -f /etc/hexbox/idle-enable /etc/hexbox/idle-timeout-seconds
+if [ -e "$setup_pending" ]; then
+  rm -f "$active_marker"
   exit 0
+fi
+if [ "$idle_enable" = true ]; then
+  # The watchdog must not inherit the bootstrap lock.
+  "$watchdog" "$timeout_seconds" "$idle_log" 9>&- &
 fi
 # A previous boot can have published the same policy on the persistent disk.
 boot_id=$(cat /proc/sys/kernel/random/boot_id)
 test -n "$boot_id"
-tmp=$(mktemp /nix/var/hexbox/bootstrap-version.XXXXXXXX)
+tmp=$(mktemp "$active_marker.XXXXXXXX")
 printf '%s %s\n' "$bootstrap_version" "$boot_id" > "$tmp"
-mv -f "$tmp" /nix/var/hexbox/bootstrap-version
+mv -f "$tmp" "$active_marker"

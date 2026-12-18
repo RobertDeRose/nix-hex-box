@@ -43,7 +43,6 @@ again and run `hb builder reset`. A reset deletes the guest store.
 | `start-container.sh` | Starts the builder, creating or updating it as needed |
 | `stop-container.sh` | Stops only the verified running builder under the lifecycle lock |
 | `reset-container.sh` | Deletes the builder and creates a fresh one |
-| `bootstrap-machine.sh` | Installs or updates guest configuration during startup |
 | `proxy.sh` | The SSH `ProxyCommand` described in [How Nix reaches the builder](./networking.md) |
 | `ssh-wrapper.sh` | Runs SSH with HexBox's configuration |
 | `reconcile-host-container-internal.sh` | Creates or removes the `host.container.internal` name |

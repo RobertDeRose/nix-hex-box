@@ -13,15 +13,15 @@ builder shut down when idle without losing its work.
 
 The machine runs the builder image (Alpine Linux with OpenSSH and Lix, unless
 you [use your own](../getting-started/configuration.md#using-your-own-builder-image)).
-When HexBox first creates it, a setup script:
+On creation and whenever guest settings change, HexBox runs a setup script
+with the following responsibilities.
 
-- installs your Mac's SSH key for the `builder` user, and the machine's host
-  key,
-- writes a short `nix.conf` that uses `https://cache.nixos.org/`, so builds can
-  download what's already been built instead of compiling it,
-- adds a sudo rule that lets `builder` run only the Nix daemon as root, which
-  Nix needs to build, and
-- installs the idle watchdog that shuts the machine down.
+- Install the host key and grant SSH access to the configured `sshUser`
+  (`builder` by default).
+- Configure the Nix cache and allow the SSH user to run the Nix daemon
+  through sudo.
+- Wrap the original image init so boot preparation starts the idle watchdog
+  when enabled, then hands control to the original init.
 
 On every boot, the machine also creates the `nixbld` build users and makes
 `/dev/net/tun` available, which sandboxed builds need for networking.

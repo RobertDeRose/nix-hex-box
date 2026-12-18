@@ -53,7 +53,11 @@ the module and has no separate release number, so `hb --version` reports
 Maintain the three completions in `assets/completions/` by hand and run
 `bash tests/completions.sh` with Bash, Zsh and Fish installed.
 
-The Nix module supplies paths, options and version hashes. The activation
+The Nix module supplies paths, options and version hashes. Keep guest paths
+in `scripts/guest/layout.sh`. The host sends a single script on stdin using
+`scripts/guest-payload.sh`. Its named inputs precede the guest bootstrap.
+Boot preparation reads the installed policy and starts the watchdog before
+the image init takes over. The activation
 script uses `scripts/publish-builder.sh` to roll back failed updates.
 Lifecycle decisions live in `scripts/container-machine-lifecycle.sh`. The host and CLI share the
 JSON reader in `scripts/machine-status.sh`. Guest configuration lives under

@@ -74,9 +74,13 @@ let
   bootstrapVersion = builtins.hashString "sha256" (
     builtins.toJSON {
       inherit (cfg) sshUser containerPort idleShutdown;
-      bootstrap = builtins.hashFile "sha256" ./../scripts/guest/bootstrap.sh;
-      watchdog = builtins.hashFile "sha256" idleWatchdogScript;
-      prepare = builtins.hashFile "sha256" runtimePrepareScript;
+      scripts = builtins.mapAttrs (_: path: builtins.hashFile "sha256" path) {
+        inherit guestPayload;
+        bootstrap = guestSources + "/bootstrap.sh";
+        layout = guestSources + "/layout.sh";
+        watchdog = guestSources + "/idle-watchdog.sh";
+        prepare = guestSources + "/prepare-runtime.sh";
+      };
     }
   );
   image = import ./builder-image.nix cfg;
@@ -134,69 +138,18 @@ let
     ${pkgs.coreutils}/bin/mv -fT "$tmp" "$known_hosts_path"
   '';
 
-  # Interpolate source paths directly so Nix retains each file in the closure.
-  idleWatchdogScript = ./../scripts/guest/idle-watchdog.sh;
-  runtimePrepareScript = ./../scripts/guest/prepare-runtime.sh;
-
-  machineBootstrapScript = pkgs.writeShellScript "hexbox-bootstrap-machine" ''
-    set -euo pipefail
-
-    container_bin=${escapeShellArg containerCommand}
-    machine_name=${escapeShellArg machineName}
-    workdir=${escapeShellArg workDir}
-    timeout_seconds=${escapeShellArg (toString cfg.idleShutdown.timeoutSeconds)}
+  guestSources = ../scripts/guest;
+  guestPayload = ../scripts/guest-payload.sh;
+  payloadScript = pkgs.writeShellScript "hexbox-guest-payload" ''
+    guest_sources=${guestSources}
+    ssh_key_path=${escapeShellArg sshKeyPath}
+    host_key_path=${escapeShellArg hostKeyPath}
+    ssh_user=${escapeShellArg cfg.sshUser}
+    ssh_port=${toString cfg.containerPort}
+    timeout_seconds=${toString cfg.idleShutdown.timeoutSeconds}
     idle_enable=${boolToString cfg.idleShutdown.enable}
-    machine_run_timeout_seconds=60
-    /bin/mkdir -p "$workdir"
-    cd "$workdir"
-
-    if [ ! -f "$workdir/builder_ed25519.pub" ] || [ ! -f "$workdir/ssh_host_ed25519_key" ] || [ ! -f "$workdir/ssh_host_ed25519_key.pub" ]; then
-      echo "container-builder keys missing in $workdir; run $workdir/bootstrap-keys.sh first" >&2
-      exit 1
-    fi
-
-    if ! preflight_output=$({
-      /usr/bin/printf '%s\n' \
-        'command -v base64 >/dev/null 2>&1 || { echo "base64 is required inside the builder image for HexBox bootstrap" >&2; exit 1; }' \
-        'command -v flock >/dev/null 2>&1 || { echo "flock is required inside the builder image for HexBox setup" >&2; exit 1; }' \
-        'command -v socat >/dev/null 2>&1 || { echo "socat is required inside the builder image for HexBox SSH proxy" >&2; exit 1; }' \
-        '[ -x /sbin/init ] || { echo "/sbin/init is required inside the builder image for HexBox boot" >&2; exit 1; }'
-    } | ${pkgs.coreutils}/bin/timeout "$machine_run_timeout_seconds" "$container_bin" machine run --root -i -n "$machine_name" /bin/sh -s 2>&1); then
-      echo "hexbox: failed to run bootstrap preflight in builder machine $machine_name" >&2
-      echo "hexbox: container machine run output:" >&2
-      printf '%s\n' "$preflight_output" >&2
-      exit 1
-    fi
-
-    auth_key_b64=$(/usr/bin/base64 < "$workdir/builder_ed25519.pub" | /usr/bin/tr -d '\n')
-    host_key_pub_b64=$(/usr/bin/base64 < "$workdir/ssh_host_ed25519_key.pub" | /usr/bin/tr -d '\n')
-    watchdog_b64=$(/usr/bin/base64 < ${idleWatchdogScript} | /usr/bin/tr -d '\n')
-    runtime_prepare_b64=$(/usr/bin/base64 < ${runtimePrepareScript} | /usr/bin/tr -d '\n')
-    if ! host_key_output=$({
-      /bin/cat <<'HOST_KEY_TRANSFER'
-    set -eu
-    mkdir -p /nix/var/hexbox
-    base64 -d > /nix/var/hexbox/ssh_host_ed25519_key <<'HOST_KEY_PAYLOAD'
-    HOST_KEY_TRANSFER
-      /usr/bin/base64 < "$workdir/ssh_host_ed25519_key"
-      /usr/bin/printf '\nHOST_KEY_PAYLOAD\n'
-    } | ${pkgs.coreutils}/bin/timeout "$machine_run_timeout_seconds" "$container_bin" machine run --root -i -n "$machine_name" /bin/sh -s 2>&1); then
-      echo "hexbox: failed to transfer builder SSH host key into $machine_name" >&2
-      echo "hexbox: container machine run output:" >&2
-      printf '%s\n' "$host_key_output" >&2
-      exit 1
-    fi
-
-    if ! bootstrap_output=$(${pkgs.coreutils}/bin/timeout "$machine_run_timeout_seconds" "$container_bin" machine run --root -i -n "$machine_name" \
-      /bin/sh -s "$auth_key_b64" "$host_key_pub_b64" "$watchdog_b64" "$timeout_seconds" "$idle_enable" "$runtime_prepare_b64" \
-      ${escapeShellArg cfg.sshUser} ${toString cfg.containerPort} ${escapeShellArg bootstrapVersion} \
-      < ${./../scripts/guest/bootstrap.sh} 2>&1
-    ); then
-      echo "hexbox: failed to apply builder machine bootstrap to $machine_name" >&2
-      echo "hexbox: container machine run output:" >&2
-      printf '%s\n' "$bootstrap_output" >&2
-      exit 1
-    fi
+    bootstrap_version=${bootstrapVersion}
+    ${builtins.readFile guestPayload}
   '';
 
   machineCommands = ''
@@ -230,7 +183,9 @@ let
     image_tag=${escapeShellArg image.reference}
     image_containerfile=${escapeShellArg image.containerfile}
     image_context=${escapeShellArg customImageBuildContext}
-    bootstrap_machine=${machineBootstrapScript}
+    guest_payload=${payloadScript}
+    guest_layout=${guestSources}/layout.sh
+    host_key_path=${escapeShellArg hostKeyPath}
     bootstrap_version=${bootstrapVersion}
     machine_generation=${image.generation}
     machine_create_cpus=${toString cfg.cpus}
@@ -637,7 +592,6 @@ in
         ''}
         publish 0644 /dev/null ${escapeShellArg readinessLogPath}
         publish 0755 ${bootstrapKeysScript} "$workdir/bootstrap-keys.sh"
-        publish 0755 ${machineBootstrapScript} "$workdir/bootstrap-machine.sh"
         publish 0755 ${proxyScript} "$workdir/proxy.sh"
         publish 0755 ${startScript} "$workdir/start-container.sh"
         publish 0755 ${stopScript} "$workdir/stop-container.sh"

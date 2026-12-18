@@ -14,7 +14,8 @@ new_fixture() {
   mkdir "$tmp"
   export workdir="$tmp/state" container_bin="$tmp/container" machine_status="$tmp/status"
   export machine_name=nix-builder machine_action=start image_tag=example/builder:latest
-  export image_context="$tmp" image_containerfile="" bootstrap_machine="$tmp/bootstrap"
+  export image_context="$tmp" image_containerfile="" guest_payload="$tmp/payload"
+  export guest_layout="$root/scripts/guest/layout.sh" host_key_path="$workdir/ssh_host_ed25519_key"
   export machine_create_cpus=4 machine_create_memory=8G machine_create_home_mount=none
   export machine_boot_retry_delay_seconds=0 bootstrap_version=enabled-300
   export machine_inspection_retry_delay_seconds=0
@@ -37,19 +38,12 @@ set -euo pipefail
 # shellcheck disable=SC1090
 source "$status_source"
 EOF
-  cat > "$bootstrap_machine" << 'EOF'
+  cat > "$guest_payload" << 'EOF'
 #!/bin/sh
-set -eu
-# The bootstrap preflight boots the guest using its previous settings.
-"$container_bin" machine run --root -i -n "$machine_name" preflight
-echo bootstrap >> "$fixture/log"
-echo "$bootstrap_version" > "$fixture/version"
-# A delayed init may publish on the interim boot, just before it stops.
-if [ -f "$fixture/delayed" ]; then echo "$bootstrap_version $(cat "$fixture/boot-id")" > "$fixture/live"; fi
-[ ! -f "$fixture/interrupt" ]
+echo "$bootstrap_version"
 EOF
   cp "$root/tests/fixtures/container.sh" "$container_bin"
-  chmod +x "$machine_status" "$bootstrap_machine" "$container_bin"
+  chmod +x "$machine_status" "$guest_payload" "$container_bin"
   echo missing > "$tmp/machine"
   if [ "$2" = ready ]; then lifecycle; fi
   : > "$log"

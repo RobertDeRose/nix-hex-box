@@ -116,16 +116,17 @@ See [the replacement rules](../architecture/runtime-model.md#its-nix-store-is-ke
 ### Custom image requirements
 
 Start with the [reference image and its scripts](https://github.com/RobertDeRose/nix-hex-box/tree/main/images/builder).
-Preflight checks for `base64`, `flock`, `socat` and an executable `/sbin/init`.
+Bootstrap checks for `getent`, `base64`, `flock`, `socat` and an executable `/sbin/init`.
 The guest also needs:
 
-- A shell, `getent`, a readable Linux `/proc/sys/kernel/random/boot_id`,
+- A shell, a readable Linux `/proc/sys/kernel/random/boot_id`,
   standard Unix utilities and either shadow's `useradd`,
   `groupadd` and `usermod` or BusyBox's `adduser` and `addgroup`. Lix needs
   the build accounts listed as explicit members of `nixbld`.
-- An init that runs sshd, starts the daemon and launches the installed
-  `/nix/var/hexbox/hexbox-idle-watchdog` when `/etc/hexbox/idle-enable` is true.
-  The watchdog uses `ss` from iproute2.
+- An init that starts sshd and the Nix daemon. HexBox saves the original
+  `/sbin/init` as `/nix/var/hexbox/image-init` and runs it from a wrapper that
+  handles boot preparation and idle shutdown. The watchdog needs `ss` from
+  iproute2. Leave watchdog startup to the wrapper.
 - OpenSSH, sudo and a working Nix daemon at `/nix/var/nix/profiles/default/bin/nix-daemon`.
   The SSH user needs a `nix-daemon` wrapper on its path that invokes this daemon
   via the bootstrap's sudo rule.

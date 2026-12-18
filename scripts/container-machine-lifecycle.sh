@@ -6,8 +6,12 @@
 #   selects a registry image.
 : "${machine_request:?}" "${machine_action:?}" "${machine_name:?}" "${machine_generation:?}"
 : "${runtime_dir:?}" "${workdir:?}" "${flock_bin:?}" "${machine_status:?}" "${bootstrap_version:?}"
-: "${container_bin:?}" "${timeout_bin:?}" "${bootstrap_machine:?}" "${image_tag:?}" "${image_containerfile?}"
+: "${container_bin:?}" "${timeout_bin:?}" "${guest_payload:?}" "${image_tag:?}" "${image_containerfile?}"
 : "${image_context:?}" "${machine_create_cpus:?}" "${machine_create_memory:?}" "${machine_create_home_mount:?}"
+
+# shellcheck source=scripts/guest/layout.sh
+source "${guest_layout:?}"
+: "${host_key_path:?}" "${guest_host_key:?}" "${disk_marker:?}" "${setup_pending:?}" "${active_marker:?}"
 
 # Stop the verified backing container and wait for the machine to stop.
 # Globals:
@@ -121,7 +125,7 @@ guest_script() {
 
 # Check the applied policy against the current Linux boot ID.
 # Globals:
-#   bootstrap_version
+#   bootstrap_version, active_marker, setup_pending
 # Arguments:
 #   --wait requires the new boot to publish the requested version.
 # Outputs:
@@ -130,14 +134,14 @@ guest_script() {
 # Returns:
 #   Nonzero for failed transport, failed reads or a missed deadline.
 active_version() {
-  guest_script /nix/var/hexbox/bootstrap-version /proc/sys/kernel/random/boot_id "$bootstrap_version" "${1:-check}" << 'GUEST'
+  guest_script "$active_marker" /proc/sys/kernel/random/boot_id "$bootstrap_version" "${1:-check}" "$setup_pending" << 'GUEST'
 set -eu
 boot_id=$(cat "$2")
 test -n "$boot_id"
 remaining=30
 while true; do
   marker=
-  if [ ! -e /nix/var/hexbox/setup-incomplete ] && [ -e "$1" ]; then marker=$(cat "$1"); fi
+  if [ ! -e "$5" ] && [ -e "$1" ]; then marker=$(cat "$1"); fi
   if [ "$marker" = "$3 $boot_id" ]; then
     if [ "$4" = check ]; then printf '%s\n' "$3"; fi
     exit 0
@@ -156,14 +160,14 @@ GUEST
 # Stop active workloads before rewriting configuration. Bootstrap boots the
 # previous init, so stop it again before testing the new boot policy.
 # Globals:
-#   bootstrap_machine
+#   guest_payload
 # Arguments:
 #   Verified disk ID to retain across both stops.
 # Returns:
 #   Exits on any failed transition.
 bootstrap_and_boot() {
   stop_machine "$1"
-  "$bootstrap_machine"
+  "$guest_payload" | guest_script bootstrap
   stop_machine "$1"
   boot_machine "$1"
   active_version --wait
@@ -172,7 +176,8 @@ bootstrap_and_boot() {
 # Read the disk identity from one running backing container.
 # Another client can start it during inspection. Leave an unverified boot alone.
 # Globals:
-#   machine_name, machine_status, timeout_bin, container_bin
+#   machine_name, machine_status, timeout_bin, container_bin, disk_marker,
+#   host_key_path, guest_host_key
 # Arguments:
 #   Expected disk ID (empty for legacy migration).
 # Outputs:
@@ -180,17 +185,17 @@ bootstrap_and_boot() {
 # Returns:
 #   Nonzero on a missing marker, mismatch or failed inspection.
 verify_disk() {
-  local path=machine-id expected=$1 actual instance
+  local path=$disk_marker expected=$1 actual instance
   if [ -z "$expected" ]; then
     # Legacy host key comments also bind the disk to its original name.
-    path=ssh_host_ed25519_key.pub
-    expected=$(cut -d ' ' -f 1-2 ssh_host_ed25519_key.pub)
+    path=$guest_host_key.pub
+    expected=$(cut -d ' ' -f 1-2 "$host_key_path.pub")
     [ -n "$expected" ] || return 1
     expected="$expected $machine_name-host"
   fi
   instance=$("$machine_status" --instance) || return 1
   if actual=$("$timeout_bin" 60 "$container_bin" exec --user 0:0 "$instance" \
-    /bin/cat "/nix/var/hexbox/$path" < /dev/null) && [ "$actual" = "$expected" ]; then
+    /bin/cat "$path" < /dev/null) && [ "$actual" = "$expected" ]; then
     printf '%s\n' "$instance"
     return 0
   fi
@@ -204,12 +209,16 @@ new_disk_id() {
 }
 
 # Install the reserved ID only on the boot that proved ownership.
+# Globals:
+#   timeout_bin, container_bin, disk_marker
 # Arguments:
 #   Backing container ID and the random ID reserved for its disk.
+# Returns:
+#   Nonzero if the marker could not be written and verified.
 enroll_disk() {
   [[ $2 =~ ^[0-9a-f]{32}$ ]] || return 1
   "$timeout_bin" 60 "$container_bin" exec --user 0:0 -i "$1" /bin/sh -s \
-    /nix/var/hexbox/machine-id "$2" << 'GUEST'
+    "$disk_marker" "$2" << 'GUEST'
 set -eu
 mkdir -p "${1%/*}"
 printf '%s\n' "$2" > "$1.tmp"

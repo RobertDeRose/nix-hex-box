@@ -126,7 +126,7 @@ case "$1 $2" in
       *bootstrap-version*)
         [ ! -f transport-failure ] || exit 8
         shift 4
-        exec /bin/sh -s live boot-id "$@"
+        exec /bin/sh -s live boot-id "$1" "$2" incomplete
         ;;
       */bin/sh\ -s)
         if [ -f swap-after-boot ]; then
@@ -134,7 +134,14 @@ case "$1 $2" in
           echo replacement-boot > boot-id
         fi
         ;;
-      *true | *preflight) ;;
+      *bootstrap)
+        read -r policy
+        echo bootstrap >> log
+        echo "$policy" > version
+        if [ -f delayed ]; then echo "$policy $(cat boot-id)" > live; fi
+        [ ! -f interrupt ]
+        ;;
+      *true) ;;
       *) exit 3 ;;
     esac
     ;;
