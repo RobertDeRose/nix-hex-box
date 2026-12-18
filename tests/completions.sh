@@ -35,30 +35,50 @@ fish_candidates() {
   # shellcheck disable=SC2016
   fish -N -c 'source assets/completions/hb.fish; complete -C "hb $argv"' "$*"
 }
-if grep -Eq '^(boot|idle|readiness)$' <<< "$(fish_candidates builder status '')"; then exit 1; fi
-if grep -Eq '^(builder|doctor|logs)$' <<< "$(fish_candidates builder ssh help '')"; then exit 1; fi
+# Compare every choice with the shipped parser, including both command groups.
+# The zsh _describe stub returns the whole array without filtering prefixes.
+commands() {
+  bash assets/hb.sh "$@" --help | awk '/^COMMANDS:/{list=1;next} list && NF {print $1}'
+}
+
+logs_help=$(bash assets/hb.sh builder logs --help)
+targets=$(sed -n 's/.*possible values: \([^]]*\)].*/\1/p' <<< "$logs_help" | tr -d ' ' | tr , '\n')
+flags=$(awk '/^  -/ {sub(/,/, "", $1); print $1; print $2}' <<< "$logs_help")
+groups=$(commands)
+[ -n "$groups" ] && [ -n "$targets" ] && [ -n "$flags" ] || exit 1
+
+# Compare complete lists, so adding or removing a command requires matching completions.
+check_choices() {
+  local expected=$1 actual
+  shift
+  actual=$("${shell}_candidates" "$@")
+  if ! diff -u <(printf '%s\n' "$expected" | sort) <(printf '%s\n' "$actual" | sort); then
+    echo "$shell completion mismatch at hb $*" >&2
+    exit 1
+  fi
+}
 
 for shell in bash zsh fish; do
   top=$("${shell}_candidates" '')
-  builder=$("${shell}_candidates" builder '')
-  logs=$("${shell}_candidates" builder logs '')
-  after_lines=$("${shell}_candidates" builder logs -n 5 '')
-  after_flags=$("${shell}_candidates" builder logs --follow --lines 5 '')
-  after_target=$("${shell}_candidates" builder logs boot -n 5 '')
-  [ -z "$("${shell}_candidates" builder logs -n '')" ]
+  top_commands=$(grep -v '^-' <<< "$top")
+  diff -u <(printf '%s\n' "$groups" help | sort) <(sort <<< "$top_commands")
   if grep -Eq '^(-V|--version)$' <<< "$top"; then exit 1; fi
-  for name in builder doctor; do grep -Fxq "$name" <<< "$top"; done
-  [ "$("${shell}_candidates" help '' | sort)" = "$(printf 'builder\ndoctor')" ]
-  grep -Fxq doctor <<< "$("${shell}_candidates" docto)"
-  grep -Fxq logs <<< "$("${shell}_candidates" builder help '')"
-  grep -Fxq dns <<< "$("${shell}_candidates" doctor help '')"
-  for name in status logs test repair reset gc inspect ssh; do grep -Fxq "$name" <<< "$builder"; done
-  for name in boot idle readiness; do
-    grep -Fxq "$name" <<< "$logs"
-    grep -Fxq "$name" <<< "$after_lines"
-    grep -Fxq "$name" <<< "$after_flags"
-    if grep -Fxq "$name" <<< "$after_target"; then exit 1; fi
-    if grep -Fxq "$name" <<< "$builder"; then exit 1; fi
+  check_choices "$groups" help ''
+  for group in $groups; do
+    names=$(commands "$group")
+    check_choices "$(printf '%s\n' "$names" help)" "$group" ''
+    check_choices "$names" "$group" help ''
+  done
+  check_choices "$targets" builder logs ''
+  check_choices "$targets" builder logs -n 5 ''
+  check_choices "$targets" builder logs --follow --lines 5 ''
+  check_choices "$flags" builder logs -
+  check_choices '' builder logs -n ''
+  check_choices '' builder ssh help ''
+  check_choices '' builder status ''
+  for target in $targets; do
+    after=$("${shell}_candidates" builder logs "$target" -n 5 '')
+    if grep -Fxf <(printf '%s\n' "$targets") <<< "$after"; then exit 1; fi
   done
 done
 echo 'hb completion tests passed'

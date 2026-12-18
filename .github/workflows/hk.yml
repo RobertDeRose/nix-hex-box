@@ -21,7 +21,7 @@ jobs:
         with:
           ref: ${{ inputs.ref != '' && inputs.ref || github.sha }}
           persist-credentials: false
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@8aa03977d8d733052d78f4e008a241fd1dbf36b3
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -31,7 +31,8 @@ jobs:
           install: false
       - name: Install lint tools
         run: |
-          mise install argc hk actionlint hadolint pkl shellcheck shfmt tombi typos aqua:Mic92/nixfmt-rs
+          mise install --locked argc shfmt
+          mise install hk actionlint hadolint pkl shellcheck tombi typos aqua:Mic92/nixfmt-rs
       - name: Run hk across entire repo
         run: hk check -a
       - name: Check image inputs and Lix plan handling
@@ -40,10 +41,8 @@ jobs:
           python3 tests/patch-lix-plan.py
       - name: Evaluate the enabled nix-darwin example
         run: nix eval --raw .#checks.aarch64-darwin.example.drvPath
-      - name: Check builder image and generated CLI
-        run: |
-          hadolint images/builder/Containerfile
-          bash scripts/build-hb.sh --check
+      - name: Check generated CLI
+        run: bash scripts/build-hb.sh --check
       - name: Test activation, machine lifecycle and CLI
         run: |
           bash tests/host-scripts.sh

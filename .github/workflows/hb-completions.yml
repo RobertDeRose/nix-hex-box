@@ -8,18 +8,15 @@ on:
       - tests/completions.sh
       - scripts/hb.sh
       - assets/hb.sh
-      - assets/completions/hb.bash
-      - assets/completions/hb.zsh
-      - assets/completions/hb.fish
+      - assets/completions/**
   push:
+    branches: [main]
     paths:
       - .github/workflows/hb-completions.yml
       - tests/completions.sh
       - scripts/hb.sh
       - assets/hb.sh
-      - assets/completions/hb.bash
-      - assets/completions/hb.zsh
-      - assets/completions/hb.fish
+      - assets/completions/**
 
 permissions:
   contents: read

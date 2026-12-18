@@ -3,26 +3,23 @@
 # Complete hb commands, subcommands, and options for bash.
 _hb() {
   local cur prev cmd subcmd
+  local groups="builder doctor" builder="status logs test repair reset gc inspect ssh" doctor="runtime dns host"
 
   COMPREPLY=()
   cur="${COMP_WORDS[COMP_CWORD]}"
-  if [ "$COMP_CWORD" -gt 0 ]; then
-    prev="${COMP_WORDS[COMP_CWORD - 1]}"
-  else
-    prev=""
-  fi
+  prev="${COMP_WORDS[COMP_CWORD - 1]:-}"
   cmd="${COMP_WORDS[1]:-}"
   subcmd="${COMP_WORDS[2]:-}"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
-    COMPREPLY=($(compgen -W "builder doctor help --help -h" -- "$cur"))
+    COMPREPLY=($(compgen -W "$groups help --help -h" -- "$cur"))
     return 0
   fi
 
   case "$cmd" in
     builder)
       if [ "$COMP_CWORD" -eq 2 ]; then
-        COMPREPLY=($(compgen -W "status logs test repair reset gc inspect ssh help" -- "$cur"))
+        COMPREPLY=($(compgen -W "$builder help" -- "$cur"))
         return 0
       fi
 
@@ -50,10 +47,7 @@ _hb() {
           return 0
           ;;
         help)
-          COMPREPLY=($(compgen -W "status logs test repair reset gc inspect ssh" -- "$cur"))
-          return 0
-          ;;
-        ssh)
+          COMPREPLY=($(compgen -W "$builder" -- "$cur"))
           return 0
           ;;
       esac
@@ -62,19 +56,19 @@ _hb() {
       ;;
     doctor)
       if [ "$COMP_CWORD" -eq 2 ]; then
-        COMPREPLY=($(compgen -W "runtime dns host help" -- "$cur"))
+        COMPREPLY=($(compgen -W "$doctor help" -- "$cur"))
         return 0
       fi
 
       if [ "$subcmd" = help ]; then
-        COMPREPLY=($(compgen -W "runtime dns host" -- "$cur"))
+        COMPREPLY=($(compgen -W "$doctor" -- "$cur"))
         return 0
       fi
 
       return 0
       ;;
     help)
-      COMPREPLY=($(compgen -W "builder doctor" -- "$cur"))
+      COMPREPLY=($(compgen -W "$groups" -- "$cur"))
       return 0
       ;;
   esac

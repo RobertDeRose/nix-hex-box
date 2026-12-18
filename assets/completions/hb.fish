@@ -1,6 +1,8 @@
 # Keep this completion in sync with the commands in scripts/hb.sh.
 complete -c hb -f
 
+set -l groups 'builder doctor'
+set -l targets 'idle readiness boot'
 set -l builder 'status logs test repair reset gc inspect ssh'
 set -l doctor 'runtime dns host'
 
@@ -10,10 +12,11 @@ function __hb_at
     test (count $words) -eq (math (count $argv) + 1); and test "$words[2..]" = "$argv"
 end
 
-complete -c hb -n __hb_at -a 'builder doctor help'
+complete -c hb -n __hb_at -a "$groups help"
+complete -c hb -n __hb_at -l help -s h
 complete -c hb -n '__hb_at builder' -a "$builder help"
 complete -c hb -n '__hb_at doctor' -a "$doctor help"
-complete -c hb -n '__hb_at help' -a 'builder doctor'
+complete -c hb -n '__hb_at help' -a "$groups"
 complete -c hb -n '__hb_at builder help' -a "$builder"
 complete -c hb -n '__hb_at doctor help' -a "$doctor"
 
@@ -23,6 +26,7 @@ function __hb_builder_logs
     test "$words[2]" = builder; and test "$words[3]" = logs
 end
 
-complete -c hb -n '__hb_builder_logs; and not __fish_seen_subcommand_from idle readiness boot' -a 'idle readiness boot'
+complete -c hb -n "__hb_builder_logs; and not __fish_seen_subcommand_from $targets" -a "$targets"
+complete -c hb -n __hb_builder_logs -l help -s h
 complete -c hb -n __hb_builder_logs -l follow -s f
 complete -c hb -n __hb_builder_logs -l lines -s n -x
