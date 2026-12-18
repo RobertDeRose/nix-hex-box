@@ -29,10 +29,6 @@ HK_MISE = 1
 [hooks]
 postinstall = "command -v hk >/dev/null && hk install --mise || true"
 
-[tasks."hb:build"]
-description = "Regenerate assets/hb.sh with argc and shfmt"
-run = "bash scripts/build-hb.sh"
-
 [tasks."docs:build"]
 description = "Build the Docusaurus documentation site"
 quiet = true

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# HexBox CLI source. The module supplies HB_* settings to the generated
-# assets/hb.sh. Help and completion discovery require no installed builder.
+# HexBox CLI source. Nix builds the parser and supplies the HB_* bindings.
+# Help and completion discovery require no installed builder.
 set -eo pipefail
 
 # @describe Helper CLI for nix-hex-box container-builder operations
-# @version unversioned
+# @version @source@
 # @meta binname hb
 
 # Load the module's bindings only when a command needs them.

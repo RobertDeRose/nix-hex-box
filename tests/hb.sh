@@ -4,6 +4,7 @@ set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+bash scripts/build-hb.sh scripts/hb.sh "$tmp/hb"
 
 export PATH="$tmp:$PATH" LOG="$tmp/commands"
 export HB_HOST_ALIAS=alternate HB_SSH_CONFIG="$tmp/ssh_config" HB_CONTAINER_NAME=custom
@@ -77,9 +78,10 @@ export IN_GUEST=1
 exec /bin/sh -c "$4"
 EOF
 chmod +x "$tmp/status" "$tmp/container" "$tmp/nix" "$tmp/ssh"
-hb() { bash assets/hb.sh "$@"; }
+hb() { bash "$tmp/hb" "$@"; }
 
-[ "$(hb --version)" = 'hb unversioned' ]
+digest=$(sha256sum < scripts/hb.sh)
+[ "$(hb --version)" = "hb source-${digest:0:12}" ]
 ssh_help=$(hb builder help ssh)
 grep -Fq 'hb builder ssh' <<< "$ssh_help"
 for flag in -h --help -help; do
@@ -183,7 +185,7 @@ grep -q 'remote store.*unreachable' "$tmp/output"
 PING_RESULT=124 hb builder status > "$tmp/output"
 grep -q 'remote store.*timed out' "$tmp/output"
 [ "$(grep -c '^nix store ping ' "$LOG")" -eq 1 ]
-if STALL_STORE=1 timeout 12 bash assets/hb.sh builder repair > "$tmp/output"; then
+if STALL_STORE=1 timeout 12 bash "$tmp/hb" builder repair > "$tmp/output"; then
   exit 1
 else
   [ "$?" -eq 1 ]

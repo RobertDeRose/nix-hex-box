@@ -204,6 +204,11 @@ let
     ${builtins.readFile ../scripts/login-probe.sh}
   '';
 
+  # argc is a build dependency. The installed CLI needs only Bash.
+  hb = pkgs.runCommand "hb.sh" { nativeBuildInputs = [ pkgs.argc ]; } ''
+    bash ${../scripts/build-hb.sh} ${../scripts/hb.sh} "$out"
+  '';
+
   helperScript = pkgs.writeShellScript "hb" ''
     set -euo pipefail
 
@@ -227,7 +232,7 @@ let
     export HB_READINESS_SCRIPT=${escapeShellArg readinessScript}
     export HB_EXPOSE_HOST_CONTAINER_INTERNAL=${boolToString cfg.exposeHostContainerInternal}
 
-    exec ${pkgs.bash}/bin/bash ${./../assets/hb.sh} "$@"
+    exec ${pkgs.bash}/bin/bash ${hb} "$@"
   '';
 
   completionPackage = pkgs.stdenvNoCC.mkDerivation {

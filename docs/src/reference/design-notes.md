@@ -55,22 +55,26 @@ period, a later qualifying push or a manual run is needed for that tag.
 
 ## Working on HexBox
 
-Edit `scripts/hb.sh` and run `mise run hb:build`. The generator uses `argc`
-and `shfmt` with the versions recorded in `mise.lock`. The CLI ships with the
-module. Use the HexBox revision in your flake lock to identify it.
+Edit `scripts/hb.sh`. Nix uses `argc` at build time to produce a standalone
+Bash script. `hb --version` identifies the CLI source by the first 12 digits of
+its SHA-256 hash. The HexBox revision in your flake lock identifies the full
+module and its dependencies.
 
 Update the three completions in `assets/completions/` when changing commands.
-The tests compare them with the generated help, including log arguments.
-Run the following with Bash, Zsh, Fish, GNU coreutils, flock and jq available.
+Tests build the CLI with the version of `argc` in `mise.lock` and compare the
+completions with its help, including log arguments.
+
+Install Nix, Python 3, Bash, Zsh, Fish, GNU coreutils, flock and jq. Use
+`mise install` for the linters and `argc`, then run these checks from the
+repository root.
 
 ```bash
 mise exec -- hk check -a
-mise exec -- bash scripts/build-hb.sh --check
-bash tests/completions.sh
+mise exec -- bash tests/completions.sh
 bash tests/host-scripts.sh
 bash tests/publish-builder.sh
 bash tests/container-machine-lifecycle.sh
-bash tests/hb.sh
+mise exec -- bash tests/hb.sh
 python3 tests/patch-lix-plan.py
 nix flake check --no-build --all-systems
 ```

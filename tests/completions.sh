@@ -19,7 +19,9 @@ if grep -Fq '<LINES>' <<< "$(bash_candidates builder logs boot '')"; then exit 1
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+bash scripts/build-hb.sh scripts/hb.sh "$tmp/hb"
 cp assets/completions/hb.zsh "$tmp/_hb"
+# The zsh _describe stub returns the whole array without filtering prefixes.
 zsh_candidates() {
   COMPLETION_DIR="$tmp" zsh -fc '
     fpath=("$COMPLETION_DIR" $fpath)
@@ -36,12 +38,11 @@ fish_candidates() {
   fish -N -c 'source assets/completions/hb.fish; complete -C "hb $argv"' "$*"
 }
 # Compare every choice with the shipped parser, including both command groups.
-# The zsh _describe stub returns the whole array without filtering prefixes.
 commands() {
-  bash assets/hb.sh "$@" --help | awk '/^COMMANDS:/{list=1;next} list && NF {print $1}'
+  bash "$tmp/hb" "$@" --help | awk '/^COMMANDS:/{list=1;next} list && NF {print $1}'
 }
 
-logs_help=$(bash assets/hb.sh builder logs --help)
+logs_help=$(bash "$tmp/hb" builder logs --help)
 targets=$(sed -n 's/.*possible values: \([^]]*\)].*/\1/p' <<< "$logs_help" | tr -d ' ' | tr , '\n')
 flags=$(awk '/^  -/ {sub(/,/, "", $1); print $1; print $2}' <<< "$logs_help")
 groups=$(commands)
@@ -62,7 +63,9 @@ for shell in bash zsh fish; do
   top=$("${shell}_candidates" '')
   top_commands=$(grep -v '^-' <<< "$top")
   diff -u <(printf '%s\n' "$groups" help | sort) <(sort <<< "$top_commands")
-  if grep -Eq '^(-V|--version)$' <<< "$top"; then exit 1; fi
+  # Fish lists options only after a dash. The zsh stub also lists commands.
+  options=$("${shell}_candidates" - | grep '^-' | sort)
+  diff -u <(printf '%s\n' --help -h | sort) <(printf '%s\n' "$options")
   check_choices "$groups" help ''
   for group in $groups; do
     names=$(commands "$group")
