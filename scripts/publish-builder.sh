@@ -1,12 +1,17 @@
-# shellcheck shell=bash disable=SC2154
-# Run in the activation subshell with errexit and the lifecycle lock held.
-# Each backup stays on its destination filesystem so rollback is a rename.
+# shellcheck shell=bash
+# Publish one activation transaction with errexit enabled. Each backup stays
+# on its destination filesystem so rollback is a rename under the same lock.
+# Globals:
+#   tools, owner, runtime_dir, workdir and flock_bin come from the module.
+: "${tools:?}" "${owner:?}" "${runtime_dir:?}" "${workdir:?}" "${flock_bin:?}"
 declare -a destinations stages
 file_count=0
 state_directory=
 ownership_log=
 
 # Preserve access to an existing state tree if publication later fails.
+# Globals:
+#   tools, runtime_dir, owner. Records the old mode, directory and ownership log.
 # Arguments:
 #   Resolved state directory and group for the new runtime owner.
 prepare_state() {
@@ -21,6 +26,8 @@ prepare_state() {
 }
 
 # Remember an existing file or its absence before an atomic replacement.
+# Globals:
+#   tools, destinations, stages, file_count
 # Arguments:
 #   Absolute destination path.
 save_previous() {
@@ -38,6 +45,8 @@ save_previous() {
 }
 
 # Replace one entry point while retaining its predecessor until activation ends.
+# Globals:
+#   tools, owner, stages, file_count
 # Arguments:
 #   Mode, source, destination and optional owner.
 publish() {
@@ -50,6 +59,8 @@ publish() {
 
 # Undo a partial switch before releasing the lock. Retain a backup if its
 # restoration fails so the operator can recover it.
+# Globals:
+#   tools, file_count, destinations, stages, state_directory, previous_mode, ownership_log
 # Arguments:
 #   Exit status of the activation subshell.
 finish_publication() {
@@ -83,3 +94,44 @@ finish_publication() {
   if [ -n "$ownership_log" ]; then "$tools/rm" -f "$ownership_log"; fi
 }
 trap 'finish_publication "$?"' EXIT
+
+# Hold the lifecycle lock through key refresh, publication and any rollback.
+# Globals:
+#   runtime_dir, workdir, tools, flock_bin
+# Arguments:
+#   Runtime group followed by the command to refresh keys as their owner.
+# Returns:
+#   Exits on invalid directories, lock timeout or key refresh failure.
+begin_publication() {
+  local state_path old group=$1
+  shift
+  if [ -L "$runtime_dir" ] || [ -L "$runtime_dir/lifecycle.lock" ]; then
+    echo "hexbox: expected a system directory and regular lock in $runtime_dir" >&2
+    exit 1
+  fi
+  "$tools/install" -d -m 0755 -o "$(id -u)" -g "$(id -g)" "$runtime_dir"
+  exec 9>> "$runtime_dir/lifecycle.lock"
+  "$tools/chmod" 0644 "$runtime_dir/lifecycle.lock"
+  "$flock_bin" -w 600 9
+
+  "$tools/mkdir" -p "$workdir"
+  state_path=$("$tools/realpath" "$workdir")
+  if [[ $state_path == / || "$runtime_dir/" == "$state_path/"* || "$state_path/" == "$runtime_dir/"* ]]; then
+    echo "hexbox: workingDirectory and $runtime_dir must be separate directories" >&2
+    exit 1
+  fi
+  prepare_state "$state_path" "$group"
+  save_previous "$workdir/known_hosts"
+  if ! "$@" > /dev/null; then
+    echo "hexbox: could not refresh SSH keys and known_hosts in $workdir" >&2
+    exit 1
+  fi
+
+  # Retire generated entry points in the same transaction as their replacements.
+  for old in socktainer.sh bootstrap-machine.sh ssh-wrapper.sh ssh_config_root ssh_config proxy.sh reconcile-host-container-internal.sh; do
+    if [ -f "$workdir/$old" ]; then
+      save_previous "$workdir/$old"
+      "$tools/rm" -f "$workdir/$old"
+    fi
+  done
+}

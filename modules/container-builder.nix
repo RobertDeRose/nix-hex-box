@@ -28,31 +28,9 @@ let
   # background services may have a minimal PATH. Exit 127 if it is not found.
   containerCommand = pkgs.writeShellScript "hexbox-container" ''
     set -euo pipefail
-    fallback_path="''${PATH:+$PATH:}/opt/homebrew/bin:/usr/local/bin"
-    search_path="$fallback_path:"${escapeShellArg "/Users/${owner}/.local/share/mise/shims"}
+    owner=${escapeShellArg owner}
     container_bin=${escapeShellArg cfg.containerBinary}
-
-    if [ "$(/usr/bin/id -u)" -eq 0 ] && [ "''${container_bin#/}" = "$container_bin" ]; then
-      # mise shims need the owner's HOME, so resolve the real binary as the owner.
-      resolved=$(/usr/bin/sudo -n -u ${escapeShellArg owner} -H /usr/bin/env PATH="$search_path" /bin/sh -c '
-        cd / || exit 0
-        bin=$(command -v "$1") || exit 0
-        case "$bin" in
-          */mise/shims/*) "$(/usr/bin/readlink -f "$bin")" which "$1" ;;
-          *) printf "%s\n" "$bin" ;;
-        esac
-      ' sh "$container_bin") || resolved=
-      container_bin=''${resolved:-$container_bin}
-      export PATH="$fallback_path"
-    else
-      export PATH="$search_path"
-    fi
-
-    if ! command -v "$container_bin" >/dev/null 2>&1; then
-      echo ${escapeShellArg "hexbox: `${cfg.containerBinary}` not found on PATH. Install Apple container (Homebrew, mise, or https://github.com/apple/container/releases) or set services.container-builder.containerBinary."} >&2
-      exit 127
-    fi
-    exec "$container_bin" "$@"
+    ${builtins.readFile ../scripts/container-command.sh}
   '';
   hostContainerInternalDomain = "host.container.internal";
   hostContainerInternalLoopback = "203.0.113.113";
@@ -60,11 +38,7 @@ let
   hostKeyPath = "${workDir}/ssh_host_ed25519_key";
   knownHostsPath = "${workDir}/known_hosts";
   knownHostsAliases = concatStringsSep "," [
-    cfg.hostAlias
-    "nix-builder"
     machineName
-    "[${cfg.hostAlias}]:${toString cfg.containerPort}"
-    "[nix-builder]:${toString cfg.containerPort}"
     "[${machineName}]:${toString cfg.containerPort}"
   ];
   readinessLogPath = "${workDir}/hexbox-readiness.log";
@@ -89,53 +63,24 @@ let
 
   reconcileHostContainerInternalScript = pkgs.writeShellScript "hexbox-reconcile-host-container-internal" ''
     set -euo pipefail
-
-    if [ "$(/usr/bin/id -u)" -ne 0 ]; then
-      echo "must run as root" >&2
-      exit 1
-    fi
-
-    if ${boolToString cfg.exposeHostContainerInternal}; then
-      if ${escapeShellArg containerCommand} system dns list 2>/dev/null | /usr/bin/grep -qx ${escapeShellArg hostContainerInternalDomain}; then
-        echo "Apple container DNS entry already present for ${hostContainerInternalDomain}" >&2
-      else
-        echo "creating Apple container DNS entry for ${hostContainerInternalDomain}" >&2
-        ${escapeShellArg containerCommand} system dns create ${escapeShellArg hostContainerInternalDomain} --localhost ${escapeShellArg hostContainerInternalLoopback}
-      fi
-    elif ${escapeShellArg containerCommand} system dns list 2>/dev/null | /usr/bin/grep -qx ${escapeShellArg hostContainerInternalDomain}; then
-      echo "removing Apple container DNS entry for ${hostContainerInternalDomain}" >&2
-      ${escapeShellArg containerCommand} system dns delete ${escapeShellArg hostContainerInternalDomain}
-    fi
+    container_bin=${containerCommand}
+    domain=${escapeShellArg hostContainerInternalDomain}
+    loopback=${escapeShellArg hostContainerInternalLoopback}
+    expose=${boolToString cfg.exposeHostContainerInternal}
+    ${builtins.readFile ../scripts/host-dns.sh}
   '';
 
   bootstrapKeysScript = pkgs.writeShellScript "hexbox-bootstrap-keys" ''
     set -euo pipefail
-
     workdir=${escapeShellArg workDir}
+    ssh_key_path=${escapeShellArg sshKeyPath}
+    host_key_path=${escapeShellArg hostKeyPath}
+    host_alias=${escapeShellArg cfg.hostAlias}
+    machine_name=${escapeShellArg machineName}
     known_hosts_path=${escapeShellArg knownHostsPath}
-    mkdir -p "$workdir"
-
-    if [ ! -f "$workdir/builder_ed25519" ]; then
-      /usr/bin/ssh-keygen -t ed25519 -f "$workdir/builder_ed25519" -N "" -C ${escapeShellArg cfg.hostAlias}
-    fi
-
-    if [ ! -f "$workdir/ssh_host_ed25519_key" ]; then
-      /usr/bin/ssh-keygen -t ed25519 -f "$workdir/ssh_host_ed25519_key" -N "" -C ${escapeShellArg "${machineName}-host"}
-    fi
-
-    for key in "$workdir/builder_ed25519" "$workdir/ssh_host_ed25519_key"; do
-      if [ ! -s "$key.pub" ]; then
-        public_key=$(/usr/bin/ssh-keygen -y -f "$key")
-        printf '%s\n' "$public_key" > "$key.pub"
-      fi
-    done
-
-    host_key=$(/usr/bin/cut -d ' ' -f 1-2 "$workdir/ssh_host_ed25519_key.pub")
-    tmp=$(${pkgs.coreutils}/bin/mktemp "$known_hosts_path.XXXXXXXX")
-    trap '/bin/rm -f "$tmp"' EXIT
-    /usr/bin/printf '%s %s\n' ${escapeShellArg knownHostsAliases} "$host_key" > "$tmp"
-    /bin/chmod 0644 "$tmp"
-    ${pkgs.coreutils}/bin/mv -fT "$tmp" "$known_hosts_path"
+    known_hosts_aliases=${escapeShellArg knownHostsAliases}
+    tools=${pkgs.coreutils}/bin
+    ${builtins.readFile ../scripts/bootstrap-keys.sh}
   '';
 
   guestSources = ../scripts/guest;
@@ -210,60 +155,25 @@ let
 
   proxyScript = pkgs.writeShellScript "hexbox-machine-proxy" ''
     set -euo pipefail
-
+    ${machineCommands}
     owner=${escapeShellArg owner}
-    start_container=${escapeShellArg startScript}
-    container_bin=${escapeShellArg containerCommand}
-    machine_name=${escapeShellArg machineName}
-    container_port=${escapeShellArg (toString cfg.containerPort)}
-
-    run_proxy() {
-      local instance target="TCP:127.0.0.1:$container_port"
-      # machine run can boot a stopped guest. Probe only the running instance.
-      if [ "''${1:-}" = --probe ]; then
-        instance=$(${machineStatusScript} --instance) || exit 1
-        exec "$container_bin" exec --user 0:0 -i "$instance" socat STDIO "$target"
-      fi
-      if ! "$start_container" >/dev/null; then
-        echo "hexbox: failed to start builder machine; run 'hb builder repair' and inspect readiness logs" >&2
-        exit 1
-      fi
-      if ! ${pkgs.coreutils}/bin/timeout -k 1 30 ${waitScript} 1 \
-        ${pkgs.coreutils}/bin/timeout --foreground 5 "$container_bin" machine run --root -i -n "$machine_name" \
-        socat - "$target,connect-timeout=5" </dev/null >/dev/null 2>&1; then
-        echo "hexbox: builder SSH did not become ready; run 'hb builder repair' and inspect readiness logs" >&2
-        exit 1
-      fi
-      exec "$container_bin" machine run --root -i -n "$machine_name" socat STDIO "$target"
-    }
-
-    if [ "$(/usr/bin/id -un)" = "$owner" ]; then
-      run_proxy "$@"
-    fi
-
-    if [ "$(/usr/bin/id -u)" = 0 ]; then
-      owner_uid=$(/usr/bin/id -u "$owner")
-      exec /bin/launchctl asuser "$owner_uid" /usr/bin/sudo -n -u "$owner" -H /usr/bin/env PATH="$PATH" "$0" "$@"
-    fi
-
-    echo "hexbox: proxy must run as $owner or root" >&2
-    exit 1
+    start_container=${startScript}
+    container_port=${toString cfg.containerPort}
+    machine_status=${machineStatusScript}
+    wait_script=${waitScript}
+    ${builtins.readFile ../scripts/machine-proxy.sh}
   '';
 
   readinessScript = pkgs.writeShellScript "hexbox-readiness" ''
     set -euo pipefail
-
     host_alias=${escapeShellArg cfg.hostAlias}
-    timeout_seconds=${escapeShellArg (toString cfg.readiness.timeoutSeconds)}
-    interval_seconds=${escapeShellArg (toString cfg.readiness.intervalSeconds)}
-    echo "[$(/bin/date)] waiting for SSH readiness on $host_alias" >> ${escapeShellArg readinessLogPath}
-    if ${pkgs.coreutils}/bin/timeout -k 1 "$timeout_seconds" ${waitScript} "$interval_seconds" \
-      /usr/bin/ssh -F ${probeSshConfig} -o ConnectTimeout=2 "$host_alias" true >/dev/null 2>&1; then
-      echo "[$(/bin/date)] SSH is ready on $host_alias" >> ${escapeShellArg readinessLogPath}
-      exit 0
-    fi
-    echo "[$(/bin/date)] timed out waiting for SSH readiness on $host_alias" >> ${escapeShellArg readinessLogPath}
-    exit 1
+    timeout_seconds=${toString cfg.readiness.timeoutSeconds}
+    interval_seconds=${toString cfg.readiness.intervalSeconds}
+    readiness_log=${escapeShellArg readinessLogPath}
+    timeout_bin=${pkgs.coreutils}/bin/timeout
+    wait_script=${waitScript}
+    login_probe=${loginProbe}
+    ${builtins.readFile ../scripts/readiness.sh}
   '';
 
   mkSshConfig =
@@ -282,24 +192,22 @@ let
         ServerAliveInterval 15
         ServerAliveCountMax 4
     '';
-  userSshConfig = mkSshConfig (escapeShellArg "${workDir}/proxy.sh");
-  rootSshConfig = userSshConfig;
+  userSshConfig = mkSshConfig "${proxyScript}";
   probeSshConfig = mkSshConfig "${proxyScript} --probe";
-
-  sshWrapperScript = pkgs.writeShellScript "container-builder-ssh-wrapper" ''
-    exec ssh -F ${escapeShellArg "${workDir}/ssh_config"} "$@"
+  loginProbe = pkgs.writeShellScript "hexbox-login" ''
+    exec /usr/bin/ssh -F ${probeSshConfig} -o ConnectTimeout=2 ${escapeShellArg cfg.hostAlias} true
   '';
 
   helperScript = pkgs.writeShellScript "hb" ''
     set -euo pipefail
 
     export HB_HOST_ALIAS=${escapeShellArg cfg.hostAlias}
-    export HB_SSH_CONFIG=${escapeShellArg "${workDir}/ssh_config_root"}
+    export HB_SSH_CONFIG=${userSshConfig}
     export HB_PROBE_SSH_CONFIG=${probeSshConfig}
     export HB_CONTAINER_BIN=${escapeShellArg containerCommand}
     export HB_CONTAINER_TIMEOUT=${escapeShellArg "${pkgs.coreutils}/bin/timeout"}
     export HB_CONTAINER_NAME=${escapeShellArg machineName}
-    export HB_RECONCILE_HOST_CONTAINER_INTERNAL=${escapeShellArg "${workDir}/reconcile-host-container-internal.sh"}
+    export HB_RECONCILE_HOST_CONTAINER_INTERNAL=${reconcileHostContainerInternalScript}
     export HB_READINESS_LOG=${escapeShellArg readinessLogPath}
 
     export HB_REMOTE_STORE=${escapeShellArg remoteStore}
@@ -533,74 +441,29 @@ in
     '';
 
     system.activationScripts.extraActivation.text = mkAfter ''
-      /bin/rm -f /etc/ssh/ssh_config.d/201-container-builder-socat.conf
-      stale_proxy_agent=${escapeShellArg "/Users/${owner}/Library/LaunchAgents/com.github.robertderose.hexbox-proxy.plist"}
-      /bin/launchctl bootout "gui/$(/usr/bin/id -u ${escapeShellArg owner})" "$stale_proxy_agent" >/dev/null 2>&1 || true
-      /bin/rm -f "$stale_proxy_agent"
-      stale_machine_proxy_agent=${escapeShellArg "/Users/${owner}/Library/LaunchAgents/org.nixos.hexbox-machine-proxy.plist"}
-      /bin/launchctl bootout "gui/$(/usr/bin/id -u ${escapeShellArg owner})" "$stale_machine_proxy_agent" >/dev/null 2>&1 || true
-      /bin/rm -f "$stale_machine_proxy_agent"
-      stale_socktainer_agent=${escapeShellArg "/Users/${owner}/Library/LaunchAgents/org.nixos.hexbox-socktainer.plist"}
-      /bin/launchctl bootout "gui/$(/usr/bin/id -u ${escapeShellArg owner})" "$stale_socktainer_agent" >/dev/null 2>&1 || true
-      /bin/rm -f "$stale_socktainer_agent"
-      /bin/rm -f ${escapeShellArg "${workDir}/socktainer.sh"}
-
-      # The apiserver runs in the owner's launchd session, which root cannot query.
-      if ! ${containerCommand} --version >/dev/null; then
-        echo "error: Apple container is not installed; skipping ${hostContainerInternalDomain} DNS reconciliation" >&2
-      elif /usr/bin/sudo -n -u ${escapeShellArg owner} -H ${escapeShellArg containerCommand} system status >/dev/null 2>&1; then
-        ${reconcileHostContainerInternalScript}
-      else
-        echo "warning: Apple container system is not running; skipping ${hostContainerInternalDomain} DNS reconciliation" >&2
-      fi
-
       (
-        set -e
+        set -euo pipefail
         owner=${escapeShellArg owner}
         workdir=${escapeShellArg workDir}
         runtime_dir=${escapeShellArg runtimeDir}
         tools=${pkgs.coreutils}/bin
-        # Keep the lock inode across switches. The runtime opens it read-only.
-        if [ -L "$runtime_dir" ] || [ -L "$runtime_dir/lifecycle.lock" ]; then
-          echo "hexbox: expected a system directory and regular lock in $runtime_dir" >&2
-          exit 1
-        fi
-        "$tools/install" -d -m 0755 -o root -g wheel "$runtime_dir"
-        exec 9>> "$runtime_dir/lifecycle.lock"
-        /bin/chmod 0644 "$runtime_dir/lifecycle.lock"
-        ${pkgs.flock}/bin/flock -w 600 9
-
-        # Restored keys can belong to root. Keep the installed entry points
-        # and active program together if refreshing the owner's state fails.
-        "$tools/mkdir" -p "$workdir" /usr/local/bin
-        state_path=$("$tools/realpath" "$workdir")
-        if [[ "$state_path" == / || "$runtime_dir/" == "$state_path/"* ]]; then
-          echo "hexbox: workingDirectory cannot contain $runtime_dir" >&2
-          exit 1
-        fi
-        ${builtins.readFile ./../scripts/publish-builder.sh}
-        prepare_state "$state_path" staff
-        save_previous "$workdir/known_hosts"
-        if ! /usr/bin/sudo -n -u "$owner" -H ${bootstrapKeysScript} >/dev/null; then
-          echo "hexbox: could not refresh SSH keys and known_hosts in $workdir" >&2
-          exit 1
-        fi
-
+        flock_bin=${pkgs.flock}/bin/flock
+        container_bin=${containerCommand}
+        reconcile_host=${reconcileHostContainerInternalScript}
+        ${builtins.readFile ../scripts/activate-builder.sh}
+        ${builtins.readFile ../scripts/publish-builder.sh}
+        begin_publication staff /usr/bin/sudo -n -u "$owner" -H ${bootstrapKeysScript}
+        "$tools/mkdir" -p /usr/local/bin
         ${optionalString image.isLocal ''
           "$tools/mkdir" -p "$workdir/builder-image"
           publish 0644 ${escapeShellArg image.containerfile} "$workdir/builder-image/Containerfile"
         ''}
         publish 0644 /dev/null ${escapeShellArg readinessLogPath}
         publish 0755 ${bootstrapKeysScript} "$workdir/bootstrap-keys.sh"
-        publish 0755 ${proxyScript} "$workdir/proxy.sh"
         publish 0755 ${startScript} "$workdir/start-container.sh"
         publish 0755 ${stopScript} "$workdir/stop-container.sh"
         publish 0755 ${resetScript} "$workdir/reset-container.sh"
-        publish 0755 ${reconcileHostContainerInternalScript} "$workdir/reconcile-host-container-internal.sh"
-        publish 0755 ${sshWrapperScript} "$workdir/ssh-wrapper.sh"
-        publish 0644 ${userSshConfig} "$workdir/ssh_config"
-        publish 0644 ${rootSshConfig} "$workdir/ssh_config_root"
-        publish 0644 ${rootSshConfig} "$runtime_dir/ssh_config" root
+        publish 0644 ${userSshConfig} "$runtime_dir/ssh_config" root
         publish 0755 ${helperScript} /usr/local/bin/hb root
         publish 0644 ${pkgs.writeText "hexbox-active-machine" "${machineScript}"} "$runtime_dir/active-machine" root
       )

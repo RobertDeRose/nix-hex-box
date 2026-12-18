@@ -46,6 +46,7 @@ jobs:
           bash scripts/build-hb.sh --check
       - name: Test activation, machine lifecycle and CLI
         run: |
+          bash tests/host-scripts.sh
           bash tests/publish-builder.sh
           bash tests/container-machine-lifecycle.sh
           bash tests/hb.sh

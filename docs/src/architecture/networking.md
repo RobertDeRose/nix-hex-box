@@ -10,11 +10,10 @@ using `ssh-ng://builder@container-builder`. The trick is that
 
 ## The SSH host is a script
 
-HexBox installs an SSH configuration, in
-`/etc/ssh/ssh_config.d/201-container-builder.conf`, that defines two host
-names, `container-builder` and `nix-builder`. Both point at a `ProxyCommand`:
-a script at `~/.local/state/hb/proxy.sh`. When SSH connects, it runs that
-script and talks to whatever the script connects it to.
+HexBox installs `/etc/ssh/ssh_config.d/201-container-builder.conf`, which
+includes `/private/var/db/hexbox/ssh_config`. The included file defines
+`nix-builder` and the configured `hostAlias` (default `container-builder`).
+Both use the same `ProxyCommand` in the Nix store.
 
 The script:
 

@@ -62,7 +62,7 @@ script uses `scripts/publish-builder.sh` to roll back failed updates.
 Lifecycle decisions live in `scripts/container-machine-lifecycle.sh`. The host and CLI share the
 JSON reader in `scripts/machine-status.sh`. Guest configuration lives under
 `scripts/guest/` and image startup under `images/builder/`. Run
-`bash tests/publish-builder.sh`, `bash tests/container-machine-lifecycle.sh`
+`bash tests/host-scripts.sh`, `bash tests/publish-builder.sh`, `bash tests/container-machine-lifecycle.sh`
 and `bash tests/hb.sh` with GNU coreutils, flock and jq available. On a Mac
 with Apple `container` running,
 `bash tests/guest-bootstrap.sh` exercises interrupted setup and rollback in

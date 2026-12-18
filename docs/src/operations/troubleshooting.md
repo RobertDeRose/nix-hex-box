@@ -31,6 +31,14 @@ The first switch refreshes the keys before installing `bootstrap-keys.sh`.
 If a previous switch already installed that helper in the directory, the
 runtime owner can run it there to see more detail.
 
+## Switch reports a directory or lifecycle lock error
+
+Use a dedicated `workingDirectory` outside `/private/var/db/hexbox`. Neither
+directory can contain the other. If the switch reports that it expected
+a system directory and regular lock, check the system directory and
+`lifecycle.lock` for symbolic links. Restore the system-managed paths before
+switching again. Keep the same lock file while any lifecycle request is active.
+
 ## Builds fail with "platform mismatch" or "local builds are disabled"
 
 Nix couldn't use the builder, so it tried to build the Linux package on your
@@ -118,7 +126,18 @@ once overload the builder. Set `maxJobs` to 1 or 2; see
 Each builder needs its own state directory. To use the original builder,
 restore its `containerName` and `workingDirectory` together and switch again.
 For a second builder, choose a separate `workingDirectory` and switch.
-Startup and reset both refuse to overwrite another machine's record.
+Start, stop and reset all reject another machine’s record.
+
+## Stale or missing active configuration
+
+A switch may have completed while the request was waiting. Retry with
+`/usr/local/bin/hb builder repair`. If the active marker is missing, repeat
+the switch before retrying.
+
+## Guest did not activate the requested bootstrap version
+
+Check `hb builder logs boot` for problems during guest preparation. Correct
+the error and run `hb builder repair` to retry setup on the verified disk.
 
 ## Startup cannot verify the machine
 
@@ -133,11 +152,11 @@ or its matching `machine-generation` file from backup. If a different machine
 already owns the name, choose a new name and a separate directory. Reset only
 when you intend to erase the named machine's store.
 
-## Everything the builder had built is gone
+## Image changed or the builder store is empty
 
 The builder's `/nix` store survives stopping and starting. If the configured
-image changes, startup waits for an explicit `hb builder reset` or a return
-to the previous settings. Reset deletes the guest store. The next builds
+image changes, startup and builds sent to HexBox fail until you restore
+the previous settings or run `hb builder reset`. Reset deletes the guest store. The next builds
 will download or rebuild what they need.
 
 ## Containers can't reach `host.container.internal`

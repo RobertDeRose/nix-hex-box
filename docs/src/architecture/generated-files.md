@@ -5,7 +5,7 @@ description: The scripts, SSH configuration, and keys HexBox keeps in ~/.local/s
 # Files HexBox manages
 
 The default `workingDirectory` is `~/.local/state/hb`. Every switch rewrites the
-scripts and SSH configuration there from your Nix configuration, so don't edit
+scripts there from your Nix configuration, so don't edit
 them by hand; change your configuration instead.
 
 ## Keys
@@ -43,15 +43,11 @@ again and run `hb builder reset`. A reset deletes the guest store.
 | `start-container.sh` | Starts the builder, creating or updating it as needed |
 | `stop-container.sh` | Stops only the verified running builder under the lifecycle lock |
 | `reset-container.sh` | Deletes the builder and creates a fresh one |
-| `proxy.sh` | The SSH `ProxyCommand` described in [How Nix reaches the builder](./networking.md) |
-| `ssh-wrapper.sh` | Runs SSH with HexBox's configuration |
-| `reconcile-host-container-internal.sh` | Creates or removes the `host.container.internal` name |
 
 ## Configuration and state
 
 | File | What it is |
 |---|---|
-| `ssh_config`, `ssh_config_root` | SSH settings for the two builder host names |
 | `machine-generation` | Setup phase, disk ID, image identity and machine name. A pending record can also identify the first boot |
 | `hexbox-readiness.log` | Start and outcome of each SSH wait. Each switch clears this log |
 | `builder-image/Containerfile` | A copy for inspection. Builds use the immutable recipe from the Nix store |
@@ -62,7 +58,7 @@ again and run `hb builder reset`. A reset deletes the guest store.
   `lifecycle.lock` read-only to serialize activation, startup, stop and reset.
   Only activation writes `active-machine`, which identifies the active
   lifecycle program. The system SSH configuration here is published with
-  that marker. These paths stay fixed when `workingDirectory` changes.
+  that marker and uses the proxy in the Nix store. These paths stay fixed when `workingDirectory` changes.
 - `/usr/local/bin/hb` is the `hb` helper.
 - `/etc/ssh/ssh_config.d/201-container-builder.conf` includes
   `/private/var/db/hexbox/ssh_config`. Once installed, the include follows

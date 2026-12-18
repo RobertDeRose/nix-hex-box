@@ -64,7 +64,7 @@ includes the repository, version, Containerfile content hash and
   Otherwise, including after a restart, recovery requires the matching
   disk ID and image. Legacy migration verifies the image, host public key
   and name.
-- SSH access uses `proxy.sh` in the configured state directory. The proxy
+- SSH access uses a proxy in the Nix store. The proxy
   and the start program it calls come from the same configuration.
 - The proxy uses `container machine run --root -i ... socat STDIO TCP:127.0.0.1:<containerPort>`,
   so it starts the machine on demand, closes cleanly when SSH finishes, and does

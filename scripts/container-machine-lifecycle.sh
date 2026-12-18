@@ -9,7 +9,7 @@
 : "${container_bin:?}" "${timeout_bin:?}" "${guest_payload:?}" "${image_tag:?}" "${image_containerfile?}"
 : "${image_context:?}" "${machine_create_cpus:?}" "${machine_create_memory:?}" "${machine_create_home_mount:?}"
 
-# shellcheck source=scripts/guest/layout.sh
+# shellcheck source=/dev/null
 source "${guest_layout:?}"
 : "${host_key_path:?}" "${guest_host_key:?}" "${disk_marker:?}" "${setup_pending:?}" "${active_marker:?}"
 

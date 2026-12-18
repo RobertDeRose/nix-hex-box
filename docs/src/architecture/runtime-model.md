@@ -42,7 +42,7 @@ even after a change of `workingDirectory`. Retry with the installed `hb`.
 Each machine name needs its own state directory. Changing `containerName`
 doesn't change the default `workingDirectory`. Set both together when
 creating a second builder. If the disk record names another machine,
-startup, stop and reset stop before changing either machine or its record.
+HexBox refuses to start, stop or reset the machine. The record stays intact.
 To switch back, restore the original name and directory together.
 
 Reset pulls or builds the replacement before removing the existing machine.
