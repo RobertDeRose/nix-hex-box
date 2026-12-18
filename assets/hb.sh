@@ -9,7 +9,11 @@ set -eo pipefail
 
 # Load the module's bindings only when a command needs them.
 # Globals:
-#   HB_* supplies the SSH, machine, runtime, log and lifecycle paths below.
+#   HB_HOST_ALIAS, HB_SSH_CONFIG, HB_PROBE_SSH_CONFIG, HB_CONTAINER_BIN,
+#   HB_TIMEOUT_BIN, HB_CONTAINER_NAME, HB_RECONCILE_HOST_CONTAINER_INTERNAL,
+#   HB_READINESS_LOG, HB_REMOTE_STORE, HB_START_SCRIPT, HB_MACHINE_STATUS,
+#   HB_RESET_SCRIPT, HB_READINESS_SCRIPT, HB_EXPOSE_HOST_CONTAINER_INTERNAL,
+#   HB_SSH_BIN, HB_IDLE_LOG, HB_LOGIN_PROBE, HB_RUNTIME_LIB
 # Returns:
 #   Exits if any required binding is absent.
 hb_init() {
@@ -33,6 +37,7 @@ hb_init() {
   login_probe=${HB_LOGIN_PROBE:?}
   # shellcheck source=/dev/null
   source "${HB_RUNTIME_LIB:?}"
+  network_seconds=10
 }
 
 # Only a lone help flag belongs to hb. Pass flags such as "df -h" to SSH.
@@ -66,27 +71,6 @@ print_heading() {
 
 print_state_row() {
   printf '%-18s %s %s\n' "$1" "$(status_icon "$2")" "$3"
-}
-
-# Request startup only after a failed runtime check.
-# Outputs:
-#   Runtime health and any recovery outcome.
-# Returns:
-#   1 if recovery failed.
-doctor_runtime_impl() {
-  if runtime_status; then
-    print_mark ok 'Apple container runtime is healthy'
-    return 0
-  fi
-
-  print_mark fail 'Apple container runtime is unhealthy; attempting recovery'
-  if runtime_start; then
-    print_mark ok 'Apple container runtime recovery succeeded'
-    return 0
-  fi
-
-  print_mark fail 'Apple container runtime recovery failed'
-  return 1
 }
 
 inspect_container() {
@@ -159,19 +143,25 @@ probe_common_external_domains() {
 
 # Show a diagnostic result without conflating quick failures with timeouts.
 # Arguments:
-#   Label, success text and probe command with its arguments.
+#   Label, success text, failure text and probe command with its arguments.
+# Outputs:
+#   A health row on stdout.
 # Returns:
 #   Nonzero when the row warrants a repair suggestion.
 probe_row() {
-  local label=$1 success=$2
-  shift 2
+  local label=$1 success=$2 failure=$3
+  shift 3
   if "$@"; then
     print_state_row "$label" ok "$success"
     return 0
   elif [ "$?" -eq 124 ]; then
     print_state_row "$label" fail 'timed out'
   else
-    print_state_row "$label" pending starting
+    if [ "$failure" = starting ]; then
+      print_state_row "$label" pending "$failure"
+    else
+      print_state_row "$label" fail "$failure"
+    fi
   fi
   return 1
 }
@@ -194,7 +184,7 @@ builder::status() {
     print_state_row 'container system' fail 'not running'
     needs_repair=1
   fi
-  state=$("$machine_status" 2> /dev/null) || state=unknown
+  state=$("$machine_status") || state=unknown
   case "$state" in
     running) print_state_row 'builder machine' ok "$state" ;;
     stopped) print_state_row 'builder machine' pending "$state" ;;
@@ -204,8 +194,8 @@ builder::status() {
       ;;
   esac
   if [ "$state" = running ]; then
-    probe_row 'ssh handshake' ready status_with_retries 3 "$login_probe" || needs_repair=1
-    probe_row 'remote store' reachable status_remote_store 3 || needs_repair=1
+    probe_row 'ssh handshake' ready starting status_with_retries 3 "$login_probe" || needs_repair=1
+    probe_row 'remote store' reachable starting status_remote_store 3 || needs_repair=1
   else
     print_state_row 'ssh handshake' skip 'not checked'
     print_state_row 'remote store' skip 'not checked'
@@ -249,6 +239,10 @@ show_logs() {
 # Report invalid numeric arguments consistently before launching guest commands.
 # Arguments:
 #   Display name and value.
+# Outputs:
+#   A diagnostic on stderr for an invalid value.
+# Returns:
+#   2 for invalid input, otherwise 0.
 require_number() {
   case "$2" in
     *[!0-9]* | '')
@@ -273,6 +267,8 @@ builder::logs() {
 # Build a fresh output directly in the configured remote store.
 # Globals:
 #   remote_store, guest_ssh, timeout_bin
+# Outputs:
+#   Test target and Nix output, with failures on stderr.
 # Returns:
 #   Nix's status, or 124 on timeout.
 run_remote_build_smoke() {
@@ -332,7 +328,11 @@ builder::test() {
   run_remote_build_smoke
 }
 
-# Print optional recovery advice and exit with status 1.
+# Exit with status 1 after a failed repair.
+# Arguments:
+#   Optional next step to replace the default log advice.
+# Outputs:
+#   Recovery advice on stdout.
 repair_failed() {
   local next_step="${1:-Check hb builder logs boot and hb builder logs readiness before resetting the builder.}"
 
@@ -368,15 +368,7 @@ builder::repair() {
     print_mark info 'Some external checks failed. Check builder network or proxy settings.'
   fi
 
-  if status_remote_store 1; then
-    print_mark ok 'Host can reach remote store'
-  elif [ "$?" -eq 124 ]; then
-    print_mark fail 'Remote store check timed out'
-    repair_failed
-  else
-    print_mark fail 'Host cannot reach remote store'
-    repair_failed
-  fi
+  probe_row 'remote store' reachable unreachable status_remote_store 1 || repair_failed
 
   print_mark info 'Run hb builder test to verify remote builds.'
 }
@@ -426,7 +418,7 @@ doctor() {
 probe_container_dns_name() {
   local host="$1"
 
-  machine_run 10 getent hosts "$host" < /dev/null > /dev/null 2>&1
+  machine_run "$network_seconds" getent hosts "$host" < /dev/null > /dev/null 2>&1
 }
 
 # Check a host and port from the guest, bounding both connect and exec time.
@@ -434,14 +426,19 @@ probe_container_tcp_target() {
   local host="$1"
   local port="$2"
 
-  machine_run 10 socat - "TCP:$host:$port,connect-timeout=5" < /dev/null > /dev/null 2>&1
+  machine_run "$network_seconds" socat - "TCP:$host:$port,connect-timeout=5" < /dev/null > /dev/null 2>&1
 }
 
 # @cmd Check and recover Apple container runtime
 doctor::runtime() {
   hb_init
   print_heading '🩻' 'Runtime check'
-  doctor_runtime_impl
+  if ensure_runtime; then
+    print_mark ok 'Apple container runtime is available'
+  else
+    print_error 'Apple container runtime recovery failed'
+    return 1
+  fi
 }
 
 # Recreate the host DNS record with the privileges required by Apple.
@@ -453,6 +450,17 @@ reconcile_host_dns() {
   else
     /usr/bin/sudo "$reconcile_host_container_internal"
   fi
+}
+
+# Retry one host check after reconciling the DNS entry.
+# Arguments:
+#   Probe command and arguments.
+# Returns:
+#   Nonzero if reconciliation or the second probe fails.
+check_host_access() {
+  if "$@"; then return 0; fi
+  reconcile_host_dns || return 1
+  "$@"
 }
 
 # @cmd Check container access to common external domains
@@ -468,7 +476,7 @@ doctor::dns() {
   fi
 
   print_mark info 'Retrying external reachability checks.'
-  if ! runtime_status; then runtime_start > /dev/null || return 1; fi
+  ensure_runtime || return 1
   probe_common_external_domains
 }
 
@@ -486,24 +494,18 @@ doctor::host() {
   if [ -n "$port" ]; then require_number Port "$port"; fi
 
   "$start_script" > /dev/null
-  if ! probe_container_dns_name host.container.internal; then
-    reconcile_host_dns
-    if ! probe_container_dns_name host.container.internal; then
-      print_mark fail 'Builder cannot resolve host.container.internal'
-      return 1
-    fi
+  if ! check_host_access probe_container_dns_name host.container.internal; then
+    print_mark fail 'Builder cannot resolve host.container.internal'
+    return 1
   fi
   print_mark ok 'Builder resolves host.container.internal'
   if [ -z "$port" ]; then
     return 0
   fi
 
-  if ! probe_container_tcp_target host.container.internal "$port"; then
-    reconcile_host_dns
-    if ! probe_container_tcp_target host.container.internal "$port"; then
-      print_mark fail "Builder cannot reach host.container.internal:$port"
-      return 1
-    fi
+  if ! check_host_access probe_container_tcp_target host.container.internal "$port"; then
+    print_mark fail "Builder cannot reach host.container.internal:$port"
+    return 1
   fi
   print_mark ok "Builder can reach host.container.internal:$port"
 }

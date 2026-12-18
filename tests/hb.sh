@@ -14,10 +14,12 @@ export HB_IDLE_LOG=/var/log/custom-idle.log
 export HB_REMOTE_STORE=ssh-ng://alternate HB_EXPOSE_HOST_CONTAINER_INTERNAL=false
 export HB_START_SCRIPT="$tmp/startup" HB_RESET_SCRIPT="$tmp/reset" HB_READINESS_SCRIPT="$tmp/readiness"
 export HB_RECONCILE_HOST_CONTAINER_INTERNAL=/usr/bin/false HB_READINESS_LOG="$tmp/readiness.log"
-cat > "$tmp/login" << 'EOF'
-#!/bin/sh
-exec /usr/bin/ssh -F "$HB_PROBE_SSH_CONFIG" -o ConnectTimeout=2 "$HB_HOST_ALIAS" true
-EOF
+# Bind the real login fragment to the disposable SSH config.
+{
+  echo '#!/bin/sh'
+  printf 'probe_config="%s" host_alias="%s"\n' "$HB_PROBE_SSH_CONFIG" "$HB_HOST_ALIAS"
+  cat scripts/login-probe.sh
+} > "$tmp/login"
 cat > "$tmp/step" << 'EOF'
 #!/bin/sh
 echo "${0##*/}" >> "$LOG"
@@ -28,7 +30,7 @@ for step in reset readiness startup; do ln -s step "$tmp/$step"; done
 cat > "$tmp/status" << 'EOF'
 #!/bin/sh
 echo status >> "$LOG"
-if [ "$STATE" = unknown ]; then exit 1; fi
+if [ "$STATE" = unknown ]; then echo "inspect failed" >&2; exit 1; fi
 echo "$STATE"
 EOF
 cat > "$tmp/container" << 'EOF'
@@ -47,13 +49,13 @@ cat > "$tmp/nix" << 'EOF'
 echo "nix $*" >> "$LOG"
 case "$1" in
   build)
-    if [ "${IN_GUEST:-0}" = 1 ]; then
-      [ "$2" = --builders ] && [ -z "$3" ] || exit 13
-      case "$*" in *'--option substitute false'*'--expr'*'nonce = '* ) exit "${BUILD_RESULT:-0}" ;; *) exit 14 ;; esac
-    fi
-    case " $* " in *" --store ssh-ng://alternate "*) ;; *) exit 11 ;; esac
+    args=" $* "
     while [ "$#" -gt 0 ] && [ "$1" != --builders ]; do shift; done
     [ "$#" -ge 2 ] && [ -z "$2" ] || exit 11
+    if [ "${IN_GUEST:-0}" = 1 ]; then
+      case "$args" in *'--option substitute false'*'--expr'*'nonce = '* ) exit "${BUILD_RESULT:-0}" ;; *) exit 14 ;; esac
+    fi
+    case "$args" in *" --store ssh-ng://alternate "*) ;; *) exit 11 ;; esac
     exit "${BUILD_RESULT:-0}" ;;
   store)
     echo "store options ${NIX_SSHOPTS:-}" >> "$LOG"
@@ -88,7 +90,11 @@ export STATE=stopped
 hb builder > "$tmp/output"
 grep -q stopped "$tmp/output"
 [ "$(grep -c '^status$' "$LOG")" -eq 1 ]
-STATE=unknown hb builder status > "$tmp/output"
+STATE=unknown hb builder status > "$tmp/output" 2> "$tmp/error"
+grep -q unknown "$tmp/output"
+grep -q 'inspect failed' "$tmp/error"
+if STATE=unknown hb builder repair > "$tmp/output" 2> "$tmp/error"; then exit 1; fi
+grep -q 'inspect failed' "$tmp/error"
 grep -q unknown "$tmp/output"
 hb builder logs boot -f -n 5
 grep -Fxq 'machine logs --boot -n 5 --follow custom' "$LOG"
@@ -145,14 +151,19 @@ EOF
 chmod +x "$tmp/proxy"
 printf 'ProxyCommand "%s/proxy" start\n' "$tmp" > "$HB_SSH_CONFIG"
 printf 'ProxyCommand "%s/proxy" probe\n' "$tmp" > "$HB_PROBE_SSH_CONFIG"
-: > "$LOG"
-hb builder > "$tmp/output"
-HB_REMOTE_STORE=ssh://alternate hb builder status > "$tmp/output"
-grep -q 'ssh handshake.*starting' "$tmp/output"
-grep -q 'remote store.*reachable' "$tmp/output"
-if grep -Eq '^(start|startup)$' "$LOG"; then exit 1; fi
-[ "$(grep -cx probe "$LOG")" -ge 2 ]
-[ "$(grep -Fxc "store options -F $HB_PROBE_SSH_CONFIG" "$LOG")" -eq 2 ]
+for protocol in ssh-ng ssh; do
+  : > "$LOG"
+  if [ "$protocol" = ssh-ng ]; then
+    hb builder > "$tmp/output"
+  else
+    HB_REMOTE_STORE=ssh://alternate hb builder status > "$tmp/output"
+  fi
+  grep -q 'ssh handshake.*starting' "$tmp/output"
+  grep -q 'remote store.*reachable' "$tmp/output"
+  if grep -Eq '^(start|startup)$' "$LOG"; then exit 1; fi
+  grep -qx probe "$LOG"
+  [ "$(grep -Fxc "store options -F $HB_PROBE_SSH_CONFIG" "$LOG")" -eq 1 ]
+done
 
 : > "$LOG"
 if LOGIN_RESULT=1 hb builder repair > "$tmp/output"; then exit 1; fi
@@ -163,9 +174,9 @@ if grep -q '^nix store' "$LOG"; then exit 1; fi
 hb builder repair > "$tmp/output"
 grep -Fxq "store options -F $HB_PROBE_SSH_CONFIG" "$LOG"
 grep -q 'cannot reach google.com' "$tmp/output"
-grep -q 'Host can reach remote store' "$tmp/output"
+grep -q 'remote store.*reachable' "$tmp/output"
 if PING_RESULT=1 hb builder repair > "$tmp/output"; then exit 1; fi
-grep -q 'Host cannot reach remote store' "$tmp/output"
+grep -q 'remote store.*unreachable' "$tmp/output"
 
 # A timed-out store must not consume three full timeouts or hide the status rows.
 : > "$LOG"
@@ -177,7 +188,7 @@ if STALL_STORE=1 timeout 12 bash assets/hb.sh builder repair > "$tmp/output"; th
 else
   [ "$?" -eq 1 ]
 fi
-grep -q 'Remote store check timed out' "$tmp/output"
+grep -q 'remote store.*timed out' "$tmp/output"
 
 # Simulate the two possible deadline exits without a minute-long test.
 cat > "$tmp/deadline" << 'EOF'

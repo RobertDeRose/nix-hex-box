@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # Print one stable state, or the backing container ID for this boot only.
 # Globals:
-#   timeout_bin, container_bin, machine_name, jq_bin
+#   timeout_bin, container_bin, machine_name, jq_bin, runtime_lib
 # Arguments:
 #   --instance [image] requires a running machine and optionally its creation tag.
 # Outputs:
@@ -9,7 +9,10 @@
 # Returns:
 #   Nonzero for ambiguous results, failed inspection or an unmatched instance.
 : "${timeout_bin:?}" "${container_bin:?}" "${machine_name:?}" "${jq_bin:?}"
-if inspection=$("$timeout_bin" --foreground 5 "$container_bin" machine inspect "$machine_name" 2>&1); then
+# shellcheck source=/dev/null
+source "${runtime_lib:?}"
+: "${inspect_seconds:?}"
+if inspection=$("$timeout_bin" --foreground "$inspect_seconds" "$container_bin" machine inspect "$machine_name" 2>&1); then
   # The filter uses jq variables supplied by --arg.
   # shellcheck disable=SC2016
   "$jq_bin" --slurp --exit-status --raw-output --arg mode "${1:-}" --arg name "$machine_name" --arg image "${2:-}" '

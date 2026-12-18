@@ -1,5 +1,8 @@
 # shellcheck shell=bash
 # Bound the complete SSH login polling loop and record its outcome.
+# Globals:
+#   host_alias, timeout_seconds, interval_seconds, readiness_log, timeout_bin,
+#   wait_script, login_probe
 : "${host_alias:?}" "${timeout_seconds:?}" "${interval_seconds:?}" "${readiness_log:?}"
 : "${timeout_bin:?}" "${wait_script:?}" "${login_probe:?}"
 echo "[$(/bin/date)] waiting for SSH readiness on $host_alias" >> "$readiness_log"

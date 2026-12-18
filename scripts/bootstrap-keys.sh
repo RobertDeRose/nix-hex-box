@@ -1,5 +1,8 @@
 # shellcheck shell=bash
 # Create missing key pairs and atomically refresh the configured host names.
+# Globals:
+#   workdir, ssh_key_path, host_key_path, host_alias, machine_name,
+#   known_hosts_path, known_hosts_aliases, tools
 : "${workdir:?}" "${ssh_key_path:?}" "${host_key_path:?}" "${host_alias:?}" "${machine_name:?}"
 : "${known_hosts_path:?}" "${known_hosts_aliases:?}" "${tools:?}"
 mkdir -p "$workdir"

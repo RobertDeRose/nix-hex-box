@@ -6,6 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export owner
 owner=$(id -un)
+export runtime_lib="$PWD/scripts/runtime.sh"
 export machine_name=test container_port=2222 timeout_bin=timeout
 export container_bin="$tmp/container" machine_status="$tmp/status" wait_script="$tmp/wait"
 export start_container="$tmp/start" LOG="$tmp/log"

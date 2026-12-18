@@ -100,6 +100,7 @@ let
   '';
 
   machineCommands = ''
+    runtime_lib=${../scripts/runtime.sh}
     container_bin=${escapeShellArg containerCommand}
     machine_name=${escapeShellArg machineName}
     timeout_bin=${pkgs.coreutils}/bin/timeout
@@ -131,7 +132,6 @@ let
     image_containerfile=${escapeShellArg image.containerfile}
     image_context=${escapeShellArg customImageBuildContext}
     guest_payload=${payloadScript}
-    runtime_lib=${../scripts/runtime.sh}
     guest_sources=${guestSources}
     host_key_path=${escapeShellArg hostKeyPath}
     bootstrap_version=${bootstrapVersion}
@@ -198,7 +198,10 @@ let
   userSshConfig = mkSshConfig "${proxyScript}";
   probeSshConfig = mkSshConfig "${proxyScript} --probe";
   loginProbe = pkgs.writeShellScript "hexbox-login" ''
-    exec /usr/bin/ssh -F ${probeSshConfig} -o ConnectTimeout=2 ${escapeShellArg cfg.hostAlias} true
+    set -euo pipefail
+    probe_config=${probeSshConfig}
+    host_alias=${escapeShellArg cfg.hostAlias}
+    ${builtins.readFile ../scripts/login-probe.sh}
   '';
 
   helperScript = pkgs.writeShellScript "hb" ''

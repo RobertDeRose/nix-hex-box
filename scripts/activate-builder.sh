@@ -1,5 +1,7 @@
 # shellcheck shell=bash
 # Retire obsolete launch agents and refresh host DNS when the service is available.
+# Globals:
+#   owner, container_bin, reconcile_host
 : "${owner:?}" "${container_bin:?}" "${reconcile_host:?}"
 /bin/rm -f /etc/ssh/ssh_config.d/201-container-builder-socat.conf
 for label in com.github.robertderose.hexbox-proxy org.nixos.hexbox-machine-proxy org.nixos.hexbox-socktainer; do

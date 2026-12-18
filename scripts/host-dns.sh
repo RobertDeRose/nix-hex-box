@@ -1,5 +1,7 @@
 # shellcheck shell=bash
 # Reconcile the optional host DNS entry during activation or a host check.
+# Globals:
+#   container_bin, domain, loopback, expose
 : "${container_bin:?}" "${domain:?}" "${loopback:?}" "${expose:?}"
 if [ "$(/usr/bin/id -u)" -ne 0 ]; then
   echo "must run as root" >&2

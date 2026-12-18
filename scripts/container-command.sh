@@ -1,5 +1,7 @@
 # shellcheck shell=bash
 # Resolve the configured Apple CLI for interactive and background callers.
+# Globals:
+#   owner, container_bin
 : "${owner:?}" "${container_bin:?}"
 fallback_path="${PATH:+$PATH:}/opt/homebrew/bin:/usr/local/bin"
 search_path="$fallback_path:/Users/$owner/.local/share/mise/shims"
