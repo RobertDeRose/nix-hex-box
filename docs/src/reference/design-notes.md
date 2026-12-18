@@ -4,22 +4,17 @@ Why HexBox works the way it does, and what it can't do.
 
 ## Decisions
 
-**A persistent machine, not a container.** An ordinary container starts fresh
-each time, which would throw away the builder's `/nix` store. An Apple
-`container` machine keeps its disk, so the builder can shut down when idle and
-still have everything it built when it comes back.
+**A persistent machine.** Apple’s `container` machine keeps its disk across
+shutdowns, so the builder can reuse its `/nix` store.
 
-**SSH through `container`, not over the network.** The machine's IP address
-changes on every boot. Connecting through `container machine run` instead
-means Nix never needs to know the address, and no port is opened on your Mac.
+**SSH through the Apple runtime.** The machine’s IP address changes on
+every boot. Using `container machine run` avoids opening a port on your Mac.
 
-**Your user owns the runtime, even for root.** Apple's `container` runs per
-user, and the Nix daemon runs as root. Rather than run a second runtime as
-root, the SSH proxy switches to your user before calling `container`.
+**Your user owns the runtime.** The Nix daemon runs as root. The SSH proxy
+switches to the configured macOS account to use its Apple runtime.
 
-**A narrow sudo rule inside the guest.** Nix logs in as an ordinary `builder`
-user, which can run one command as root: the Nix daemon. That's the least
-access a remote builder needs.
+**Guest login.** SSH uses the configured `sshUser` (`builder` by default).
+The guest sudo rule lets this user invoke the Nix daemon as root.
 
 **The idle watchdog lives in the guest.** The machine decides for itself when
 nobody is using it, by watching its own SSH connections. Your Mac doesn't need
@@ -32,9 +27,9 @@ however you like.
 ## Limits
 
 - The builder only builds `aarch64-linux`.
-- Starting the builder requests service startup if Apple's `container`
-  service fails its status check. Only the operator should restart that
-  service because a restart affects other workloads.
+- Every lifecycle request (start, stop or reset) checks Apple’s service and
+  can start it. A build’s SSH connection is a start request. See
+  [service recovery](../operations/troubleshooting.md#apples-container-service-is-stuck).
 - On M1 and M2 Macs, NixOS VM tests run in software emulation, because those
   chips can't run virtual machines inside virtual machines.
 - The default image comes from GitHub's container registry, so the first start

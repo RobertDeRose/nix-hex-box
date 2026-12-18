@@ -13,7 +13,7 @@ people change, and why, see [Configuration](../getting-started/configuration.md)
 |---|---|---|
 | `enable` | `false` | Turns the builder on. |
 | `user` | your `nix-darwin` primary user | The macOS runtime owner. Set this explicitly if `system.primaryUser` is unset. |
-| `containerBinary` | `"container"` | The `container` command to run. A bare name is looked up on your `PATH`, then in `/opt/homebrew/bin`, `/usr/local/bin`, and your mise shims; a full path is used as-is. |
+| `containerBinary` | `"container"` | Full path or [command name](../getting-started/installation.md#how-hexbox-finds-the-command) for Apple’s runtime. |
 | `cli.completions.enable` | `false` | Installs bash, zsh, and fish completions for `hb`. |
 
 ## The machine
@@ -25,7 +25,7 @@ people change, and why, see [Configuration](../getting-started/configuration.md)
 | `homeMount` | `"none"` | Whether the builder can see your home folder: `"none"`, `"ro"` (read-only), or `"rw"`. |
 | `containerName` | `"nix-builder"` | The machine's name in Apple `container`. Choose a separate `workingDirectory` for a new name. |
 | `idleShutdown.enable` | `true` | Shuts the builder down when no one is connected. |
-| `idleShutdown.timeoutSeconds` | `300` | Approximate idle time before shutdown. Each check with no SSH connections counts as 30 seconds. |
+| `idleShutdown.timeoutSeconds` | `300` | [Idle timeout](../architecture/runtime-model.md#starting-and-stopping) in seconds. |
 
 ## The image
 
@@ -43,8 +43,9 @@ for upgrade instructions and how to pin a build context.
 ## How Nix uses the builder
 
 The module enables `nix.distributedBuilds` and sets
-`nix.settings.builders-use-substitutes = true` for the host. This lets remote
-builders fetch available dependencies from their own caches.
+`nix.settings.builders-use-substitutes = true` for the host. This lets builders
+download available dependencies from their configured substituters
+(`cache.nixos.org` by default for HexBox), saving a transfer from your Mac.
 
 These settings populate HexBox’s entry in `nix.buildMachines`.
 

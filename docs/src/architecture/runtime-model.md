@@ -4,7 +4,7 @@ description: "The builder is a persistent Apple container machine: it keeps its 
 
 # The builder machine
 
-The builder is an Apple `container` machine named `nix-builder`. Unlike an
+The builder is an Apple `container` machine named `nix-builder` by default. Unlike an
 ordinary container, a machine is a persistent virtual machine: it keeps its
 disk when it stops, and boots back into the same state. That's what lets the
 builder shut down when idle without losing its work.
@@ -65,20 +65,20 @@ allows setup to resume only for the original image. Each start reapplies the
 [resource settings](../getting-started/configuration.md#machine-size). They
 take effect at the next boot.
 
-If both machine and record are missing, startup creates a new machine.
+If the machine is missing and the record is absent or valid for this builder,
+startup creates a new machine and replaces the record.
 An existing machine requires a record. Startup refuses a malformed, unreadable
 or unrelated record even when the machine is missing. Restore the
 matching state directory or return to the original `workingDirectory`.
 Migration of an older record requires a matching image hash, the original
-guest host public key and the machine name in its generated key comment.
+guest host public key and the original `<machine>-host` key comment.
+Only records containing a single generation hash use this migration.
 An older custom image can require an explicit reset because the new identity
 uses file contents. Confirm the name and save anything you need before resetting.
 
-Changing the SSH user, port, idle settings or guest setup scripts updates the
-machine in place. **Switch when no builds are running.** The next start
-request, including a build's SSH connection, can interrupt active jobs by
-restarting the guest. Before bootstrap, HexBox marks the disk as `pending` on
-your Mac. Bootstrap starts the guest with its previous init program. That
+For [changes that restart the guest](../getting-started/configuration.md#when-the-guest-restarts),
+HexBox first marks the disk as `pending` on your Mac.
+Bootstrap starts the guest with its previous init program. That
 program can read the new settings, so HexBox stops the guest again and
 boots it with the updated program. The store survives.
 
@@ -90,9 +90,9 @@ even if you rolled back the settings or the earlier boot reported that version.
 
 ## Starting and stopping
 
-You never start or stop the machine yourself. The first SSH connection boots
-it ([How Nix reaches the builder](./networking.md) explains how), and the idle
-watchdog inside it shuts it down.
+The [first SSH connection](./networking.md) normally boots the machine and
+the idle watchdog shuts it down. To apply [resource changes](../getting-started/configuration.md#machine-size)
+sooner, run `stop-container.sh` when no builds are running.
 
 The watchdog checks for established SSH connections every 30 seconds.
 An active connection or a failed check resets the timer. Each empty check

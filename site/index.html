@@ -96,7 +96,7 @@
       </div>
       <div>
         <dt>Waking and sleeping</dt>
-        <dd>The first SSH connection boots the machine. Roughly five minutes after the last one closes, the guest powers off. You never start or stop it yourself.</dd>
+        <dd>The first SSH connection boots the machine. Roughly five minutes after the last one closes, the guest powers off. You rarely need to start or stop it yourself.</dd>
       </div>
       <div>
         <dt>Your choice of <code>container</code></dt>
@@ -148,46 +148,29 @@
           </div>
           <div class="panel" role="tabpanel" id="p-brew" aria-labelledby="t-brew" tabindex="0">
             <h4 class="no-js">Homebrew</h4>
-            <pre class="block"><button type="button" class="copy">Copy</button><code>brew install container
-container system start</code></pre>
+            <pre class="block"><button type="button" class="copy">Copy</button><code>brew install container</code></pre>
           </div>
           <div class="panel" role="tabpanel" id="p-mise" aria-labelledby="t-mise" tabindex="0">
             <h4 class="no-js">mise</h4>
-            <pre class="block"><button type="button" class="copy">Copy</button><code>mise use -g container
-container system start</code></pre>
-            <p class="note">Install it globally. A per-project install is invisible to the root <code>nix-daemon</code>; for one of those, set <code>containerBinary</code> to what <code>mise which container</code> prints.</p>
+            <pre class="block"><button type="button" class="copy">Copy</button><code>mise use -g container</code></pre>
+            <p class="note">Use a global install so the Nix daemon can find it.</p>
           </div>
           <div class="panel" role="tabpanel" id="p-pkg" aria-labelledby="t-pkg" tabindex="0">
             <h4 class="no-js">Apple’s package</h4>
             <pre class="block"><button type="button" class="copy">Copy</button><code>gh release download --repo apple/container --pattern 'container-*-installer-signed.pkg'
-sudo installer -pkg container-*-installer-signed.pkg -target /
-container system start</code></pre>
+sudo installer -pkg container-*-installer-signed.pkg -target /</code></pre>
           </div>
         </div>
+        <p class="note">Start the service as the macOS user who will own the builder.</p>
+        <pre class="block"><button type="button" class="copy">Copy</button><code>container system start</code></pre>
       </li>
       <li>
         <h3>Add HexBox to your flake</h3>
-        <p class="note">Add this input to your existing <code>flake.nix</code>.</p>
-        <pre class="block"><button type="button" class="copy">Copy</button><code>inputs.hexbox.url = "github:RobertDeRose/nix-hex-box";</code></pre>
-        <p class="note">Append these entries to your existing <code>darwinSystem</code> modules. Keep your nix-darwin input name. This assumes the outputs function binds <code>inputs</code>.</p>
-        <pre class="block"><button type="button" class="copy">Copy</button><code>inputs.hexbox.darwinModules.default
-{
-  services.container-builder = {
-    enable = true;
-    memory = "8G";
-    # user = "alex";  # Required if system.primaryUser is unset.
-  };
-}</code></pre>
-        <p class="note">Use the macOS account running <code>container</code>. See the <a href="https://github.com/RobertDeRose/nix-hex-box/blob/main/examples/darwin-module.nix">example module</a>.</p>
-        <p class="note">The machine defaults to 4 CPUs and 1 GB of memory. Give it more for anything bigger than small packages.</p>
+        <p class="note">Follow the <a href="docs/getting-started/installation#2-add-hexbox-to-your-flake">flake configuration example</a> to enable the module and choose how much memory to give the builder.</p>
       </li>
       <li>
-        <h3>Switch, then try a build</h3>
-        <p class="note">Replace <code>my-host</code> with your configuration name.</p>
-        <pre class="block"><button type="button" class="copy">Copy</button><code>sudo darwin-rebuild switch --flake .#my-host
-hb builder repair
-hb builder test</code></pre>
-        <p class="note">The switch creates the builder’s SSH keys. The first <code>hb builder repair</code> downloads the image and creates the machine, so it takes a few minutes. After that, the box wakes in seconds.</p>
+        <h3>Switch and try a build</h3>
+        <p class="note"><a href="docs/getting-started/installation#3-switch">Apply the configuration and test the builder</a>. The first run downloads the image and can take a few minutes.</p>
       </li>
     </ol>
   </div>

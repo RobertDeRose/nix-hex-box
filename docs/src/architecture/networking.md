@@ -4,9 +4,8 @@ description: How Nix reaches the builder over SSH, when container-builder is a s
 
 # How Nix reaches the builder
 
-Nix talks to the builder the way it talks to any remote builder: over SSH,
-using `ssh-ng://builder@container-builder`. The trick is that
-`container-builder` isn't a network address.
+By default, Nix uses `ssh-ng://container-builder`. SSH resolves the configured
+`hostAlias` through the proxy described below.
 
 ## The SSH host is a script
 
@@ -51,7 +50,7 @@ when root runs the proxy, the proxy switches to your user before calling
 
 ## Inside the machine
 
-SSH logs in as the `builder` user. Nix then starts the machine's own Nix
+SSH logs in as the configured `sshUser` (`builder` by default). Nix then starts the machine's own Nix
 daemon through a sudo rule that allows only that one command, and the build
 runs there. When it finishes, Nix copies the results back to your Mac's store
 over the same connection.

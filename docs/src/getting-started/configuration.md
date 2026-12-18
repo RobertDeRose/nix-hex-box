@@ -58,11 +58,15 @@ services.container-builder.idleShutdown.timeoutSeconds = 1800;  # 30 minutes
 services.container-builder.idleShutdown.enable = false;
 ```
 
-The watchdog samples established SSH connections every 30 seconds. A failed
-check resets the idle timer. Changing idle settings, the SSH user or the port
-restarts the guest on the next start request, including a new build's SSH
-connection. **Wait for active builds to finish before switching.** The restart
-interrupts running builds but keeps the store.
+See [how idle time is counted](../architecture/runtime-model.md#starting-and-stopping).
+
+## When the guest restarts
+
+**Wait for active builds to finish before switching.** Changing the SSH user,
+port or idle settings restarts the guest on the next start request, which can
+come from a build’s SSH connection. Updating HexBox can also trigger a restart
+if the revision changes guest setup. A restart interrupts active builds and
+preserves the guest store.
 
 ## Access to your home folder
 
@@ -94,13 +98,14 @@ services.container-builder = {
 ```
 
 HexBox uses a separate local image tag derived from the Containerfile contents,
-build context, `imageRepository` and `nixVersion`. Moving an unchanged
-Containerfile keeps the same identity. HexBox reuses a matching local image
+build context, `imageRepository` and `nixVersion`. Moving the recipe while keeping
+all build inputs unchanged preserves its identity. HexBox reuses a matching local image
 or builds it before creating a machine.
 
 By default, local builds receive the companion scripts from HexBox’s
 `images/builder` directory, even if you edited or copied the reference
-Containerfile. An update to those scripts changes the image identity.
+Containerfile. A HexBox update that changes those scripts changes the image
+identity, including for recipes that do not copy the scripts.
 To keep a specific revision together, copy the recipe and its inputs into
 your flake and set `imageBuildContext` as above. For a self-contained recipe,
 use `imageBuildContext = "${pkgs.emptyDirectory}";` to opt out of bundled files.

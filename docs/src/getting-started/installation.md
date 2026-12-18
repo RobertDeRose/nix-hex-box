@@ -17,36 +17,19 @@ You need:
 
 ## 1. Install Apple's `container`
 
-HexBox doesn't install `container` for you, so you can use whichever
-installer you prefer. Pick one:
+Use the [installer commands for Homebrew, mise or Apple’s signed package](https://robertderose.github.io/nix-hex-box/#install).
+Run `container system status` as the user who will own the builder. If the
+service is stopped, run `container system start` as that same user.
 
-```bash
-# Homebrew
-brew install container
-
-# mise (install it globally; see the note below)
-mise use -g container
-
-# Apple's signed package, from https://github.com/apple/container/releases
-gh release download --repo apple/container --pattern 'container-*-installer-signed.pkg'
-sudo installer -pkg container-*-installer-signed.pkg -target /
-```
-
-Then start it:
-
-```bash
-container system start
-```
+### How HexBox finds the command
 
 HexBox looks for `container` on your `PATH`. Background processes such as the
 Nix daemon have a much shorter `PATH`, so HexBox also checks
 `/opt/homebrew/bin`, `/usr/local/bin`, and your mise shims.
 
-If you use mise, install `container` globally, as above. A version that's only
-set for one project directory is invisible to the Nix daemon. If you really
-want a per-project version, set
-[`containerBinary`](../reference/options.md) to the full path that
-`mise which container` prints.
+Install `container` globally with mise so the Nix daemon can find it.
+For a per-project version, set [`containerBinary`](../reference/options.md)
+to the full path that `mise which container` prints.
 
 ## 2. Add HexBox to your flake
 

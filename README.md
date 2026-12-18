@@ -16,61 +16,18 @@ It doesn't build `x86_64-linux`, and it doesn't work on Intel Macs.
 - Website: <https://robertderose.github.io/nix-hex-box/>
 - Documentation: <https://robertderose.github.io/nix-hex-box/docs/>
 
-## Quick start
+## Getting started
 
-You need an Apple silicon Mac running macOS 26 or later, a flake-based
-`nix-darwin` configuration, and Apple's `container`, installed however you like (`brew install container`,
-`mise use -g container`, or Apple's package) and started with
-`container system start`. If you use mise, install `container` globally: a
-version set for one project directory is invisible to the Nix daemon.
-
-Add this input to your existing `flake.nix`:
-
-```nix
-inputs.hexbox.url = "github:RobertDeRose/nix-hex-box";
-```
-
-Append both entries below to the `modules` list of your existing
-`darwinSystem`. Keep your own nix-darwin input name. This example assumes
-that your outputs function binds the flake inputs as `inputs`.
-
-```nix
-inputs.hexbox.darwinModules.default
-{
-  services.container-builder = {
-    enable = true;
-    memory = "8G";
-    # user = "alex";  # Required if system.primaryUser is unset.
-  };
-}
-```
-
-See the [example module](examples/darwin-module.nix). Use the macOS account
-that owns the running `container` service.
-
-The machine gets 4 CPUs and only 1 GB of memory unless you say otherwise, so
-8 GB is a sensible starting point.
-
-Replace `my-host` with your configuration name, then switch and try a build.
-
-```bash
-sudo darwin-rebuild switch --flake .#my-host
-hb builder repair
-hb builder test
-```
-
-The first `hb builder repair` downloads the builder image, so it takes a few
-minutes. The [installation guide](https://robertderose.github.io/nix-hex-box/docs/getting-started/installation)
-explains each step.
+Use an Apple silicon Mac with macOS 26 or later, a flake-based `nix-darwin`
+configuration and Apple’s `container`. The [installation guide](docs/src/getting-started/installation.md)
+walks through enabling the module and verifying your first build. See the
+[example module](examples/darwin-module.nix) for a starting configuration.
 
 ## Changing the builder
 
-Wait for active builds to finish before changing the SSH user, port or idle
-policy. The next connection can restart the guest.
-
-Read [image versions and build contexts](docs/src/getting-started/configuration.md#using-your-own-builder-image)
-before changing the image. A different image identity blocks startup until
-you restore the previous settings or reset. **Reset deletes the guest store.**
+Before switching, check [which changes restart the guest](docs/src/getting-started/configuration.md#when-the-guest-restarts)
+and [when an image change requires a reset](docs/src/getting-started/configuration.md#using-your-own-builder-image).
+**Reset deletes the guest store.**
 
 ## Working on HexBox
 

@@ -63,9 +63,8 @@ hb builder repair
    if the status check fails.
 2. Create a missing builder or start the existing one. Repair stops if the
    configured image has changed.
-3. Wait for SSH login. Repair and reset each use a single
-   `readiness.timeoutSeconds` budget for all attempts and pauses after
-   startup. If login fails, inspect the [logs](./logs.md) before retrying.
+3. Wait for SSH login within the [readiness budget](../reference/options.md#ssh-and-networking).
+   If login fails, inspect the [logs](./logs.md) before retrying.
 4. Probe `google.com`, `github.com` and `cache.nixos.org` on TCP port 443.
    Failures are reported as diagnostics and do not prevent the store check.
 5. Check the remote store once with the same five-second limit as status.

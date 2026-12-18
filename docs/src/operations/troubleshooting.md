@@ -13,11 +13,9 @@ HexBox couldn't find the `container` command. Install it (see
 [Installation](../getting-started/installation.md#1-install-apples-container)),
 then switch again.
 
-If it is installed and HexBox still can't find it, it's probably somewhere the
-Nix daemon doesn't look. HexBox checks your `PATH`, `/opt/homebrew/bin`,
-`/usr/local/bin`, and your mise shims. With mise, make sure it's installed
-globally (`mise use -g container`). Otherwise, set `containerBinary` to the
-command's full path.
+If the command works in a terminal, check
+[how HexBox finds it](../getting-started/installation.md#how-hexbox-finds-the-command).
+Set `containerBinary` to its full path if the Nix daemon cannot find it.
 
 ## "could not refresh SSH keys and known_hosts" during a switch
 
@@ -68,11 +66,10 @@ the [custom image requirements](../getting-started/configuration.md#custom-image
 
 ## Apple's `container` service is stuck
 
-Ordinary builder startup, including a build over SSH, checks service status.
-So do `hb doctor runtime` and `hb builder repair`. A failed check requests
-`container system start --enable-kernel-install`. A healthy
-status skips that request. If the service is still stuck, stop it and start
-it again when other workloads can be interrupted.
+Start, stop and reset requests check the service, as does `hb doctor runtime`.
+If the status check fails, HexBox requests
+`container system start --enable-kernel-install`. If the service is still stuck,
+restart it manually when other workloads can be interrupted.
 
 HexBox never stops the service to recover one builder. Startup retries an
 inconclusive inspection once. During reset, HexBox checks whether a failed

@@ -44,13 +44,18 @@ again and run `hb builder reset`. A reset deletes the guest store.
 | `stop-container.sh` | Stops only the verified running builder under the lifecycle lock |
 | `reset-container.sh` | Deletes the builder and creates a fresh one |
 
+A switch retires obsolete launch agents and earlier helpers such as
+`proxy.sh`, `ssh-wrapper.sh`, `bootstrap-machine.sh` and the working directory’s
+SSH configuration copies. The proxy and privileged DNS helper now run from
+the Nix store. System SSH uses the configuration under `/private/var/db/hexbox`.
+
 ## Configuration and state
 
 | File | What it is |
 |---|---|
-| `machine-generation` | Setup phase, disk ID, image identity and machine name. A pending enrollment adds the first boot ID as a fifth field |
+| `machine-generation` | Setup phase, disk ID, image identity and machine name. A pending enrollment adds the first backing container ID as a fifth field |
 | `hexbox-readiness.log` | Start and outcome of each SSH wait. Each switch clears this log |
-| `builder-image/Containerfile` | A copy for inspection. Builds use the immutable recipe from the Nix store |
+| `builder-image/Containerfile` | Custom images only. A copy for inspection. Builds use the recipe in the Nix store |
 
 ## Elsewhere
 
