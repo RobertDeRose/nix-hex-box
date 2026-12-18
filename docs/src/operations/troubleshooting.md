@@ -69,13 +69,15 @@ the [custom image requirements](../getting-started/configuration.md#custom-image
 ## Apple's `container` service is stuck
 
 Ordinary builder startup, including a build over SSH, checks service status.
-So do `hb doctor runtime` and `hb builder repair`. A failed check requests `container system start --enable-kernel-install`. A healthy
+So do `hb doctor runtime` and `hb builder repair`. A failed check requests
+`container system start --enable-kernel-install`. A healthy
 status skips that request. If the service is still stuck, stop it and start
 it again when other workloads can be interrupted.
 
 HexBox never stops the service to recover one builder. Startup retries an
-inconclusive inspection once. During reset, HexBox checks whether a failed removal actually finished and
-retries removal once only if the machine is confirmed stopped.
+inconclusive inspection once. During reset, HexBox checks whether a failed
+removal actually finished and retries once only if the machine is confirmed
+stopped.
 
 ## Machine creation failed or timed out
 
@@ -156,8 +158,8 @@ when you intend to erase the named machine's store.
 
 The builder's `/nix` store survives stopping and starting. If the configured
 image changes, startup and builds sent to HexBox fail until you restore
-the previous settings or run `hb builder reset`. Reset deletes the guest store. The next builds
-will download or rebuild what they need.
+the previous settings or run `hb builder reset`. Reset deletes the guest
+store. The next builds will download or rebuild what they need.
 
 ## Containers can't reach `host.container.internal`
 

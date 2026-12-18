@@ -44,28 +44,51 @@ however you like.
 - macOS only partly reclaims memory from a running machine. The memory is
   returned in full when the builder shuts down.
 
+## Publishing the builder image
+
+The build workflow reads the image repository, version, release tag and Lix
+version from `modules/runtime-versions.nix`. Publication waits until the
+commit referenced by the Lix tag is at least seven days old. The weekly
+schedule updates only `latest`. Eligible image-definition pushes and manual
+runs also publish the release tag. If a push falls inside the waiting
+period, a later qualifying push or a manual run is needed for that tag.
+
 ## Working on HexBox
 
-Edit `scripts/hb.sh` and run `mise run hb:build`. This runs `argc --argc-build`
-and `shfmt` with the repository’s EditorConfig settings. Verify with `mise exec -- bash scripts/build-hb.sh --check`.
-The generated help comes from the command annotations. The CLI ships with
-the module and has no separate release number, so `hb --version` reports
-`hb unversioned`. Use the HexBox revision in your flake lock to identify it.
-Maintain the three completions in `assets/completions/` by hand and run
-`bash tests/completions.sh` with Bash, Zsh and Fish installed.
+Edit `scripts/hb.sh` and run `mise run hb:build`. The generator uses `argc`
+and `shfmt` with the versions recorded in `mise.lock`. The CLI ships with the
+module. Use the HexBox revision in your flake lock to identify it.
 
-The Nix module supplies paths, options and version hashes. Keep guest paths
-in `scripts/guest/layout.sh`. The host sends a single script on stdin using
-`scripts/guest-payload.sh`. Its named inputs precede the guest bootstrap.
-Boot preparation reads the installed policy and starts the watchdog before
-the image init takes over. The activation
-script uses `scripts/publish-builder.sh` to roll back failed updates.
-Lifecycle decisions live in `scripts/container-machine-lifecycle.sh`. The host and CLI share the
-JSON reader in `scripts/machine-status.sh`. Guest configuration lives under
-`scripts/guest/` and image startup under `images/builder/`. Run
-`bash tests/host-scripts.sh`, `bash tests/publish-builder.sh`, `bash tests/container-machine-lifecycle.sh`
-and `bash tests/hb.sh` with GNU coreutils, flock and jq available. On a Mac
-with Apple `container` running,
-`bash tests/guest-bootstrap.sh` exercises interrupted setup and rollback in
-a disposable container. `nix flake check --no-build --all-systems`
-evaluates the enabled example without activating it.
+Update the three completions in `assets/completions/` when changing commands.
+The tests compare them with the generated help, including log arguments.
+Run the following with Bash, Zsh, Fish, GNU coreutils, flock and jq available.
+
+```bash
+mise exec -- hk check -a
+mise exec -- bash scripts/build-hb.sh --check
+bash tests/completions.sh
+bash tests/host-scripts.sh
+bash tests/publish-builder.sh
+bash tests/container-machine-lifecycle.sh
+bash tests/hb.sh
+python3 tests/patch-lix-plan.py
+nix flake check --no-build --all-systems
+```
+
+The flake evaluates the image contract and an enabled nix-darwin example
+without activating it. On a Mac with Apple `container` running, use
+`bash tests/guest-bootstrap.sh` to exercise interruption and rollback in a
+disposable container. Pass a local image tag to test a custom build.
+
+## Where changes belong
+
+- The Nix module binds options, paths and version hashes. Activation uses
+  `scripts/publish-builder.sh` to roll back failed updates.
+- `scripts/container-machine-lifecycle.sh` owns disk and boot decisions.
+  It shares Apple commands in `scripts/runtime.sh` and the inspection
+  parser in `scripts/machine-status.sh` with the CLI.
+- `scripts/guest/layout.sh` defines the paths used on both sides of bootstrap.
+  `scripts/guest-payload.sh` sends named inputs and the installer on stdin.
+  Boot preparation starts the idle watchdog before handing control to the
+  image init in `images/builder/`. Older host modules rely on the image's
+  fallback for watchdog startup.

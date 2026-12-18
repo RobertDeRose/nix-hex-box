@@ -15,7 +15,7 @@ includes `/private/var/db/hexbox/ssh_config`. The included file defines
 `nix-builder` and the configured `hostAlias` (default `container-builder`).
 Both use the same `ProxyCommand` in the Nix store.
 
-The script:
+The proxy follows three steps.
 
 1. Runs the start program from the proxy's own configuration. A stale
    program exits if a switch activated a different configuration.

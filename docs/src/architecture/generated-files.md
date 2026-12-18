@@ -1,12 +1,12 @@
 ---
-description: The scripts, SSH configuration, and keys HexBox keeps in ~/.local/state/hb, and which ones each switch rewrites.
+description: Where HexBox stores keys, runtime scripts, system SSH configuration and lifecycle state.
 ---
 
 # Files HexBox manages
 
 The default `workingDirectory` is `~/.local/state/hb`. Every switch rewrites the
 scripts there from your Nix configuration, so don't edit
-them by hand; change your configuration instead.
+them by hand. Change your configuration instead.
 
 ## Keys
 

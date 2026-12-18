@@ -63,35 +63,23 @@ The first `hb builder repair` downloads the builder image, so it takes a few
 minutes. The [installation guide](https://robertderose.github.io/nix-hex-box/docs/getting-started/installation)
 explains each step.
 
-## Status
+## Changing the builder
 
-HexBox works, but it's young. A smaller,
-systemd-based builder image is planned once Apple's `container` runs larger
-systemd images reliably.
+Wait for active builds to finish before changing the SSH user, port or idle
+policy. The next connection can restart the guest.
 
-## The builder image
-
-By default, the builder runs `ghcr.io/robertderose/nix-hex-box/hexbox-builder:latest`:
-Alpine 3.22 with OpenSSH, sudo, and Lix. GitHub Actions rebuilds `latest`
-weekly so new and recreated machines pick up Alpine updates. Publishing
-waits until the commit referenced by the Lix tag is at least seven days old.
-Scheduled runs update only `latest`. An eligible image-definition push or
-manual run also publishes the versioned tag from `modules/runtime-versions.nix`.
-If a push falls inside the waiting period, a later qualifying push or manual
-run is needed to publish that tag.
-
-If you change the configured image, startup pauses until you restore the
-previous settings or run `hb builder reset`. **Reset deletes the guest store.**
-Save any guest data you need first.
+Read [image versions and build contexts](docs/src/getting-started/configuration.md#using-your-own-builder-image)
+before changing the image. A different image identity blocks startup until
+you restore the previous settings or reset. **Reset deletes the guest store.**
 
 ## Working on HexBox
 
 - The module is `modules/container-builder.nix`. The flake exports it as both
   `darwinModules.default` and `darwinModules.container-builder`.
-- The `hb` helper's source is `scripts/hb.sh`. `assets/hb.sh` is built from it
-  with `mise run hb:build`. Check it with `mise exec -- bash scripts/build-hb.sh --check`.
+- [Development and testing](docs/src/reference/design-notes.md#working-on-hexbox)
+  covers the generated CLI, completions, image and host tests.
 - The website is plain HTML in `site/`. The documentation is a Docusaurus site
   in `docs/`, with its pages in `docs/src`. `mise run pages:build` assembles
   both into `_site/` the way GitHub Pages publishes them, and
   `mise run pages:serve` previews the result.
-- `docs/spec.md` describes the design in more detail.
+- [The specification](docs/spec.md) summarizes the module’s contracts.

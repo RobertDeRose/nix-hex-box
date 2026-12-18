@@ -101,10 +101,9 @@ login check succeeds, reset prints the same informational summary as status.
 
 `hb builder ssh`, `hb builder gc`, `hb builder test` and `hb builder logs idle`
 connect to the guest. They can start it and apply pending configuration
-changes. Repair also starts the guest and reset replaces it. The same
-startup path is used by
-`hb doctor dns` and, when exposure is enabled, `hb doctor host`. Running
-`hb doctor` includes these checks. Use `hb builder status` to observe the
+changes. Repair also starts the guest and reset replaces it.
+`hb doctor dns` and, when exposure is enabled, `hb doctor host` use the
+same startup path. Running `hb doctor` includes these checks. Use `hb builder status` to observe the
 builder without starting it.
 
 ## Without `hb`
