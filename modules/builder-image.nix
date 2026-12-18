@@ -1,30 +1,43 @@
-# Resolve the image reference, recipe and build context for a builder configuration.
-# The generation identifies the inputs that require replacing an existing disk.
+# Resolve a registry image or snapshot the inputs to a local image build.
+# Arguments:
+#   cfg supplies imageRepository, nixVersion, imageContainerfile and imageBuildContext.
+# Returns:
+#   isLocal selects the build mode. generation identifies the disk's image inputs.
+#   context and containerfile are build paths (null and "" for a registry image).
+#   reference is the registry name or the local tag derived from generation.
 cfg:
 let
   isLocal = cfg.imageContainerfile != null;
-  # Hash and build the same snapshot, even if activation changes the work directory.
+  # Read once so the tag and the recipe sent to the builder always agree.
   recipe = if isLocal then builtins.readFile cfg.imageContainerfile else null;
   publishedImage = "${cfg.imageRepository}:${cfg.nixVersion}";
-  # The reference recipe needs its four companion files even when copied.
-  # An arbitrary recipe must never implicitly include its parent directory.
-  input =
-    if cfg.imageBuildContext != null then
-      cfg.imageBuildContext
-    else if isLocal && recipe == builtins.readFile ../images/builder/Containerfile then
-      ../images/builder
-    else
-      null;
-  # Snapshot Nix paths under a stable name. Absolute strings stay on the host
-  # for existing users whose build context is outside the flake.
+
+  # Never implicitly copy the recipe's parent directory. A copied or edited
+  # recipe gets the same bundled scripts as the reference recipe.
+  input = cfg.imageBuildContext;
   context =
-    if builtins.isPath input then
+    if !isLocal then
+      null
+    else if input == null then
+      builtins.path {
+        path = ../images/builder;
+        name = "hexbox-context";
+        filter = path: type: type == "regular" && builtins.match ".*[.](sh|py)" path != null;
+      }
+    else if builtins.isPath input then
       builtins.path {
         path = input;
         name = "hexbox-context";
       }
+    else if
+      builtins.hasContext (toString input)
+      && builtins.match "${builtins.storeDir}/.*" (toString input) != null
+    then
+      # A store reference already identifies the exact directory to build.
+      toString input
     else
-      input;
+      throw "services.container-builder.imageBuildContext requires a Nix directory path such as ./builder-image or a Nix store reference. A quoted host path cannot track file changes.";
+
   # Preserve the registry image generation across upgrades.
   generation = builtins.hashString "sha256" (
     builtins.toJSON {

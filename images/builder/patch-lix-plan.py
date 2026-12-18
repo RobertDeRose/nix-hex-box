@@ -33,7 +33,11 @@ def patch_plan(path: Path) -> None:
 
 
 def main() -> int:
-    """Patch the image build's plan and return a shell exit status."""
+    """Patch the image build's plan.
+
+    Returns:
+        Zero on success, 1 for a plan error or 2 for invalid arguments.
+    """
     if len(sys.argv) != 2:
         print("usage: patch-lix-plan.py PLAN", file=sys.stderr)
         return 2

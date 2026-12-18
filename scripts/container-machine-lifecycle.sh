@@ -10,7 +10,7 @@
 : "${machine_request:?}" "${machine_action:?}" "${machine_name:?}" "${machine_generation:?}"
 : "${runtime_dir:?}" "${workdir:?}" "${flock_bin:?}" "${machine_status:?}" "${bootstrap_version:?}"
 : "${container_bin:?}" "${timeout_bin:?}" "${guest_payload:?}" "${image_tag:?}" "${image_containerfile?}"
-: "${image_context:?}" "${machine_create_cpus:?}" "${machine_create_memory:?}" "${machine_create_home_mount:?}"
+: "${image_context?}" "${machine_create_cpus:?}" "${machine_create_memory:?}" "${machine_create_home_mount:?}"
 
 # shellcheck source=/dev/null
 source "${guest_sources:?}/layout.sh"
@@ -103,7 +103,7 @@ prepare_image() {
   if [ -z "$image_containerfile" ]; then
     "$container_bin" image pull "$image_tag"
   elif ! "$container_bin" image inspect "$image_tag" > /dev/null 2>&1; then
-    "$container_bin" build --pull --progress plain -f "$image_containerfile" -t "$image_tag" "$image_context"
+    "$container_bin" build --pull --progress plain -f "$image_containerfile" -t "$image_tag" "${image_context:?missing local build context}"
   fi
 }
 

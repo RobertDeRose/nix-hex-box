@@ -57,7 +57,6 @@ let
     }
   );
   image = import ./builder-image.nix cfg;
-  customImageBuildContext = if image.context != null then image.context else pkgs.emptyDirectory;
   remoteStore = "${cfg.protocol}://${cfg.hostAlias}";
 
   reconcileHostContainerInternalScript = pkgs.writeShellScript "hexbox-reconcile-host-container-internal" ''
@@ -130,7 +129,7 @@ let
     workdir=${escapeShellArg workDir}
     image_tag=${escapeShellArg image.reference}
     image_containerfile=${escapeShellArg image.containerfile}
-    image_context=${escapeShellArg customImageBuildContext}
+    image_context=${escapeShellArg (if image.isLocal then image.context else "")}
     guest_payload=${payloadScript}
     guest_sources=${guestSources}
     host_key_path=${escapeShellArg hostKeyPath}
@@ -313,19 +312,19 @@ in
     nixVersion = mkOption {
       type = types.str;
       default = runtimeVersions.builderImage.version;
-      description = "Published image tag or local image version. Change it when external build context contents change. Applying an image change requires an explicit hb builder reset, which deletes the guest store.";
+      description = "Published image tag or local image version. Applying an image change requires an explicit hb builder reset, which deletes the guest store.";
     };
 
     imageContainerfile = mkOption {
       type = types.nullOr types.path;
       default = null;
-      description = "Build a local image keyed by Containerfile contents, context path and image settings. Follow the reference image contract for init, SSH, the Nix daemon and bootstrap utilities. When null, use the published image.";
+      description = "Build a local image keyed by Containerfile contents, build context and image settings. Follow the reference image contract for init, SSH, the Nix daemon and bootstrap utilities. When null, use the published image.";
     };
 
     imageBuildContext = mkOption {
       type = types.nullOr types.path;
       default = null;
-      description = "Build context for imageContainerfile. Nix directory paths track contents. For absolute host strings, bump nixVersion after edits. The reference recipe includes its scripts by default. Other recipes default to an empty context.";
+      description = "Directory to snapshot for a local image. Use a Nix path or store reference. By default local builds use the bundled companion scripts. A change to the selected inputs requires a reset to replace an existing image.";
     };
 
     cpus = mkOption {

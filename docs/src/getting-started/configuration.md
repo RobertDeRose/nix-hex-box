@@ -98,14 +98,20 @@ build context, `imageRepository` and `nixVersion`. Moving an unchanged
 Containerfile keeps the same identity. HexBox reuses a matching local image
 or builds it before creating a machine.
 
-- A Nix directory path such as `./builder-image` snapshots the directory in
-  the Nix store. Include only build inputs. Changes to those files change
-  the image identity.
-- An absolute string such as `"/Users/me/builder-image"` points to a live host
-  directory. Only the path is tracked. Bump `nixVersion` after editing its files.
-- Without a context, the unmodified reference Containerfile uses the bundled
-  image scripts. Other recipes get an empty directory. If you customize the
-  recipe, supply its companion files in your context.
+By default, local builds receive the companion scripts from HexBox’s
+`images/builder` directory, even if you edited or copied the reference
+Containerfile. An update to those scripts changes the image identity.
+To keep a specific revision together, copy the recipe and its inputs into
+your flake and set `imageBuildContext` as above. For a self-contained recipe,
+use `imageBuildContext = "${pkgs.emptyDirectory}";` to opt out of bundled files.
+
+A Nix path snapshots the directory into the Nix store. Include only build
+inputs and keep secrets out. You can also supply a Nix store reference.
+When upgrading from a quoted host path such as `"/Users/me/builder-image"`,
+replace it with a Nix path such as `./builder-image` before switching.
+HexBox now tracks the files, so you no longer need to bump `nixVersion`
+after editing them. An existing custom build may get a new identity on
+upgrade even if its recipe has not changed.
 
 After changing image identity, save any guest data you need and run
 `hb builder reset` to apply the change. **Reset deletes the guest store.**
@@ -130,6 +136,10 @@ The guest also needs:
 - OpenSSH, sudo and a working Nix daemon at `/nix/var/nix/profiles/default/bin/nix-daemon`.
   The SSH user needs a `nix-daemon` wrapper on its path that invokes this daemon
   via the bootstrap's sudo rule.
+
+Bootstrap replaces the SSH host key, `/etc/ssh/sshd_config`,
+`/etc/nix/nix.conf`, `/etc/sudoers.d/hexbox-builder` and the login user's
+`authorized_keys`. Keep image-specific configuration outside those files.
 
 ## Shell completions for `hb`
 

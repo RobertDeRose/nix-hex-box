@@ -28,14 +28,15 @@ COPY patch-lix-plan.py /tmp/patch-lix-plan.py
 # symlink before copying the image entry point into its place.
 # hadolint ignore=DL3018
 RUN apk add --no-cache --virtual .hexbox-plan-tools python3 && \
+    plan=/tmp/lix-plan.json && \
     installer_arch="$(uname -m)-linux" && \
     curl -sSf -L --proto '=https' --proto-redir '=https' \
       -o /tmp/lix-installer \
       "https://install.lix.systems/lix/${LIX_VERSION}/lix-installer-${installer_arch}" && \
     chmod 0755 /tmp/lix-installer && \
-    /tmp/lix-installer plan linux --init none --no-modify-profile > /tmp/lix-plan.json && \
-    python3 /tmp/patch-lix-plan.py /tmp/lix-plan.json && \
-    /tmp/lix-installer install --no-confirm /tmp/lix-plan.json && \
+    /tmp/lix-installer plan linux --init none --no-modify-profile > "$plan" && \
+    python3 /tmp/patch-lix-plan.py "$plan" && \
+    /tmp/lix-installer install --no-confirm "$plan" && \
     shopt -s nullglob && \
     set -- /nix/store/*-lix-"${LIX_VERSION}" && \
     if [ "$#" -ne 1 ] || [ ! -d "$1" ]; then \
@@ -46,7 +47,7 @@ RUN apk add --no-cache --virtual .hexbox-plan-tools python3 && \
     lix_store="$1" && \
     mkdir -p /nix/var/nix/profiles && \
     ln -sfn "$lix_store" /nix/var/nix/profiles/default && \
-    rm -f /tmp/lix-installer /tmp/lix-plan.json /tmp/patch-lix-plan.py && \
+    rm -f /tmp/lix-installer "$plan" /tmp/patch-lix-plan.py && \
     apk del .hexbox-plan-tools && \
     mkdir -p /etc/machine /usr/local/bin && \
     ln -sf /usr/local/bin/hexbox-nix-daemon /usr/local/bin/nix-daemon && \

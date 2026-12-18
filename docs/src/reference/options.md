@@ -32,13 +32,13 @@ people change, and why, see [Configuration](../getting-started/configuration.md)
 | Option | Default | What it does |
 |---|---|---|
 | `imageRepository` | `"ghcr.io/robertderose/nix-hex-box/hexbox-builder"` | Where the builder image comes from. |
-| `nixVersion` | `"latest"` | The image tag. Despite the name, it's the tag of the builder image, not a Nix version. Change it to pin an image, or to rebuild a custom one. |
+| `nixVersion` | `"latest"` | Tag of the published builder image or version of a custom image. |
 | `imageContainerfile` | `null` | A Containerfile to build your own image from. See [custom image requirements](../getting-started/configuration.md#custom-image-requirements). |
-| `imageBuildContext` | `null` | Requires `imageContainerfile`. Use a Nix directory path to track file changes. The reference recipe includes its scripts by default. Other recipes default to an empty directory. |
+| `imageBuildContext` | `null` | Requires `imageContainerfile`. Supply a Nix directory path or store reference. The default uses the bundled scripts, so updating them changes the image identity. |
 
 Changing image identity requires a reset to replace an existing machine.
 **Reset deletes the guest store.** See [image versions and build contexts](../getting-started/configuration.md#using-your-own-builder-image)
-for the difference between a Nix path and an absolute host string.
+for upgrade instructions and how to pin a build context.
 
 ## How Nix uses the builder
 

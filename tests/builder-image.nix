@@ -15,7 +15,13 @@ let
     imageContainerfile = ../images/builder/Containerfile;
   };
   copy = builtins.toFile "different-name" (builtins.readFile recipe.imageContainerfile);
-  changed = builtins.toFile "different-name" "FROM alpine";
+  changed = builtins.toFile "edited" (
+    builtins.readFile recipe.imageContainerfile + "\n# local edit\n"
+  );
+  edited = image (recipe // { imageContainerfile = changed; });
+  explicit = recipe // {
+    imageBuildContext = ../scripts/guest;
+  };
   local = image recipe;
 in
 assert alpine != null && builtins.elem "FROM alpine:${builtins.head alpine}" lines;
@@ -31,14 +37,15 @@ assert builtins.all (file: builtins.pathExists (local.context + "/" + file)) [
   "init.sh"
   "patch-lix-plan.py"
 ];
-assert local == image (recipe // { imageBuildContext = ../images/builder; });
-assert local.generation != (image (recipe // { imageBuildContext = ../scripts/guest; })).generation;
-assert (image (recipe // { imageContainerfile = changed; })).context == null;
-assert (image (recipe // { imageBuildContext = "/some/context"; })).context == "/some/context";
+assert !(builtins.pathExists (local.context + "/Containerfile"));
+assert edited.context == local.context;
+assert edited.generation != local.generation;
+assert (image explicit).context == (image (explicit // { imageContainerfile = changed; })).context;
+assert local.generation != (image explicit).generation;
+assert
+  !(builtins.tryEval (image (recipe // { imageBuildContext = "/some/context"; })).generation).success;
 assert local.reference == "localhost/hexbox-builder:${local.generation}";
 assert local.generation != (image base).generation;
 assert local == image (recipe // { imageContainerfile = copy; });
-assert local.generation != (image (recipe // { imageContainerfile = changed; })).generation;
-assert local.generation != (image (recipe // { imageBuildContext = "/some/context"; })).generation;
 assert local.generation != (image (recipe // { nixVersion = "context-v2"; })).generation;
 true
