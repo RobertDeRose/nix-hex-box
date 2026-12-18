@@ -5,11 +5,11 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 image=${1:-$(nix eval --offline --raw -f modules/runtime-versions.nix builderImage.repository):$(nix eval --offline --raw -f modules/runtime-versions.nix builderImage.version)}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export guest_sources="$PWD/scripts/guest" ssh_key_path="$tmp/client" host_key_path="$tmp/host" ssh_user=hbtest
+export idle_log=/var/log/hexbox-idle.log guest_sources="$PWD/scripts/guest" ssh_key_path="$tmp/client" host_key_path="$tmp/host" ssh_user=hbtest
 for file in "$ssh_key_path.pub" "$host_key_path" "$host_key_path.pub"; do echo fixture > "$file"; done
 payload() {
   idle_enable=$1 timeout_seconds=$2 bootstrap_version=$3 ssh_port=$4 \
-    bash scripts/guest-payload.sh | base64 | tr -d '\n'
+    bash -euo pipefail scripts/guest-payload.sh | base64 | tr -d '\n'
 }
 first=$(payload true 300 A 2222)
 second=$(payload false 120 B 2223)
@@ -36,7 +36,7 @@ SH
 chmod +x /tmp/bin/mv
 export PATH="/tmp/bin:$PATH"
 bootstrap() {
-  /bin/sh -s bootstrap < "/tmp/$1"
+  /bin/sh -s < "/tmp/$1"
 }
 if FAIL_AT=/sbin/init bootstrap A; then exit 1; else test "$?" = 42; fi
 cmp /tmp/original /sbin/init
@@ -91,6 +91,9 @@ check_boot true 300 incomplete
 bootstrap A
 check_boot true 300 A
 bootstrap B
+test ! -e /nix/var/hexbox/ssh_host_ed25519_key.pub
+if FAIL_AT=/nix/var/hexbox/bootstrap-version /nix/var/hexbox/prepare-runtime; then exit 1; else test "$?" = 42; fi
+test -z "$(find /nix/var/hexbox -name 'bootstrap-version.*')"
 test ! -e /nix/var/hexbox/bootstrap-version
 check_boot false 120 B 2223
 

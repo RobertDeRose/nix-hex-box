@@ -10,10 +10,10 @@
 : "${image_context:?}" "${machine_create_cpus:?}" "${machine_create_memory:?}" "${machine_create_home_mount:?}"
 
 # shellcheck source=/dev/null
-source "${guest_layout:?}"
+source "${guest_sources:?}/layout.sh"
 # shellcheck source=/dev/null
 source "${runtime_lib:?}"
-: "${host_key_path:?}" "${guest_host_key:?}" "${disk_marker:?}" "${setup_pending:?}" "${active_marker:?}"
+: "${host_key_path:?}" "${legacy_host_public_key:?}" "${disk_marker:?}" "${active_marker:?}"
 
 # Stop the verified backing container and wait for the machine to stop.
 # Globals:
@@ -116,7 +116,7 @@ create_machine() {
   fi
 }
 
-# Run a short script as guest root. Its arguments are fixed paths or hashes.
+# Run a short script from stdin as guest root.
 # Globals:
 #   timeout_bin, container_bin, machine_name
 # Arguments:
@@ -127,7 +127,7 @@ guest_script() {
 
 # Check the applied policy against the current Linux boot ID.
 # Globals:
-#   bootstrap_version, active_marker, setup_pending
+#   bootstrap_version, active_marker
 # Arguments:
 #   --wait requires the new boot to publish the requested version.
 # Outputs:
@@ -136,14 +136,14 @@ guest_script() {
 # Returns:
 #   Nonzero for failed transport, failed reads or a missed deadline.
 active_version() {
-  guest_script "$active_marker" /proc/sys/kernel/random/boot_id "$bootstrap_version" "${1:-check}" "$setup_pending" << 'GUEST'
+  guest_script "$active_marker" /proc/sys/kernel/random/boot_id "$bootstrap_version" "${1:-check}" << 'GUEST'
 set -eu
 boot_id=$(cat "$2")
 test -n "$boot_id"
 remaining=30
 while true; do
   marker=
-  if [ ! -e "$5" ] && [ -e "$1" ]; then marker=$(cat "$1"); fi
+  if [ -e "$1" ]; then marker=$(cat "$1"); fi
   if [ "$marker" = "$3 $boot_id" ]; then
     if [ "$4" = check ]; then printf '%s\n' "$3"; fi
     exit 0
@@ -169,7 +169,7 @@ GUEST
 #   Exits on any failed transition.
 bootstrap_and_boot() {
   stop_machine "$1"
-  "$guest_payload" | guest_script bootstrap
+  "$guest_payload" | guest_script
   stop_machine "$1"
   boot_machine "$1"
   active_version --wait
@@ -179,7 +179,7 @@ bootstrap_and_boot() {
 # Another client can start it during inspection. Leave an unverified boot alone.
 # Globals:
 #   machine_name, machine_status, timeout_bin, container_bin, disk_marker,
-#   host_key_path, guest_host_key
+#   host_key_path, legacy_host_public_key
 # Arguments:
 #   Expected disk ID (empty for legacy migration).
 # Outputs:
@@ -190,7 +190,7 @@ verify_disk() {
   local path=$disk_marker expected=$1 actual instance
   if [ -z "$expected" ]; then
     # Legacy host key comments also bind the disk to its original name.
-    path=$guest_host_key.pub
+    path=$legacy_host_public_key
     expected=$(cut -d ' ' -f 1-2 "$host_key_path.pub")
     [ -n "$expected" ] || return 1
     expected="$expected $machine_name-host"
@@ -221,14 +221,15 @@ new_disk_id() {
 #   Nonzero if the marker could not be written and verified.
 enroll_disk() {
   [[ $2 =~ ^[0-9a-f]{32}$ ]] || return 1
-  machine_exec -i "$1" /bin/sh -s \
-    "$disk_marker" "$2" << 'GUEST'
+  {
+    cat "$guest_sources/install-file.sh"
+    cat << 'GUEST'
 set -eu
 mkdir -p "${1%/*}"
-printf '%s\n' "$2" > "$1.tmp"
-mv -f "$1.tmp" "$1"
+install_file "$1" 0644 printf '%s\n' "$2"
 test "$(cat "$1")" = "$2"
 GUEST
+  } | machine_exec -i "$1" /bin/sh -s "$disk_marker" "$2"
 }
 
 # Replace the disk record atomically. Pending setup can resume with new settings.

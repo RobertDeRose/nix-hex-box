@@ -89,6 +89,9 @@ disposable container. Pass a local image tag to test a custom build.
   parser in `scripts/machine-status.sh` with the CLI.
 - `scripts/guest/layout.sh` defines the paths used on both sides of bootstrap.
   `scripts/guest-payload.sh` sends named inputs and the installer on stdin.
-  Boot preparation starts the idle watchdog before handing control to the
+  Bootstrap and boot preparation share account setup and atomic file writes.
+  Under the setup lock, bootstrap clears the active version before changing
+  files. Boot preparation publishes a version only after setup completes.
+  It starts the idle watchdog before handing control to the
   image init in `images/builder/`. Older host modules rely on the image's
   fallback for watchdog startup.

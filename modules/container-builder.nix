@@ -48,12 +48,11 @@ let
   bootstrapVersion = builtins.hashString "sha256" (
     builtins.toJSON {
       inherit (cfg) sshUser containerPort idleShutdown;
-      scripts = builtins.mapAttrs (_: path: builtins.hashFile "sha256" path) {
-        inherit guestPayload;
-        bootstrap = guestSources + "/bootstrap.sh";
-        layout = guestSources + "/layout.sh";
-        watchdog = guestSources + "/idle-watchdog.sh";
-        prepare = guestSources + "/prepare-runtime.sh";
+      inherit idleLog;
+      payload = builtins.hashFile "sha256" guestPayload;
+      scripts = builtins.path {
+        path = guestSources;
+        name = "hexbox-guest";
       };
     }
   );
@@ -83,9 +82,12 @@ let
     ${builtins.readFile ../scripts/bootstrap-keys.sh}
   '';
 
+  idleLog = "/var/log/hexbox-idle.log";
   guestSources = ../scripts/guest;
   guestPayload = ../scripts/guest-payload.sh;
   payloadScript = pkgs.writeShellScript "hexbox-guest-payload" ''
+    set -euo pipefail
+    idle_log=${idleLog}
     guest_sources=${guestSources}
     ssh_key_path=${escapeShellArg sshKeyPath}
     host_key_path=${escapeShellArg hostKeyPath}
@@ -130,7 +132,7 @@ let
     image_context=${escapeShellArg customImageBuildContext}
     guest_payload=${payloadScript}
     runtime_lib=${../scripts/runtime.sh}
-    guest_layout=${guestSources}/layout.sh
+    guest_sources=${guestSources}
     host_key_path=${escapeShellArg hostKeyPath}
     bootstrap_version=${bootstrapVersion}
     machine_generation=${image.generation}
@@ -209,8 +211,7 @@ let
     export HB_RUNTIME_LIB=${../scripts/runtime.sh}
     export HB_LOGIN_PROBE=${loginProbe}
     export HB_SSH_BIN=/usr/bin/ssh
-    source ${guestSources}/layout.sh
-    export HB_IDLE_LOG="$idle_log"
+    export HB_IDLE_LOG=${idleLog}
     export HB_TIMEOUT_BIN=${escapeShellArg "${pkgs.coreutils}/bin/timeout"}
     export HB_CONTAINER_NAME=${escapeShellArg machineName}
     export HB_RECONCILE_HOST_CONTAINER_INTERNAL=${reconcileHostContainerInternalScript}

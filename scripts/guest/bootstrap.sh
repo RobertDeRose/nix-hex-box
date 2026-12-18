@@ -1,27 +1,19 @@
-#!/bin/sh
+# shellcheck shell=sh
 # Install the named inputs emitted by guest-payload.sh under the setup lock.
 # Globals:
-#   The shared layout, encoded keys and programs, SSH settings and boot policy
-#   are prepended to this script before it reaches the guest.
+#   guest_dir, setup_lock, setup_pending, active_marker, watchdog, boot_policy,
+#   ssh_user_b64, ssh_port, auth_key_b64, host_key_b64, host_key_pub_b64,
+#   runtime_prepare_b64, watchdog_b64, idle_enable, timeout_seconds, bootstrap_version
 set -eu
-: "${guest_dir:?}" "${guest_host_key:?}" "${setup_lock:?}" "${setup_pending:?}" "${active_marker:?}" "${watchdog:?}" "${boot_policy:?}"
+: "${guest_dir:?}" "${setup_lock:?}" "${setup_pending:?}" "${active_marker:?}" "${watchdog:?}" "${boot_policy:?}"
 : "${ssh_user_b64:?}" "${ssh_port:?}" "${auth_key_b64:?}" "${host_key_b64:?}" "${host_key_pub_b64:?}"
 : "${runtime_prepare_b64:?}" "${watchdog_b64:?}" "${idle_enable:?}" "${timeout_seconds:?}" "${bootstrap_version:?}"
 
-# Publish a complete file only if its producer succeeded. A subshell keeps
-# the cleanup trap local to this write, including on an interrupted bootstrap.
+# Decode one base64 payload field.
 # Arguments:
-#   Destination, mode and the command that writes the new content to stdout.
-install_file() (
-  dest=$1 mode=$2
-  shift 2
-  tmp=$(mktemp "$dest.XXXXXXXX")
-  trap 'rm -f "$tmp"' EXIT
-  "$@" > "$tmp"
-  chmod "$mode" "$tmp"
-  mv -f "$tmp" "$dest"
-)
-
+#   Encoded value.
+# Outputs:
+#   Original bytes, without an extra newline.
 decode() {
   printf '%s' "$1" | base64 -d
 }
@@ -42,7 +34,7 @@ if [ ! -x "$ssh_shell" ]; then
   ssh_shell=/bin/sh
 fi
 
-mkdir -p /etc/hexbox /etc/nix /etc/ssh /etc/sudoers.d "$guest_dir" /run/sshd /var/log
+mkdir -p /etc/hexbox /etc/nix /etc/ssh /etc/sudoers.d "$guest_dir" /var/log
 # Boot preparation publishes under the same lock. Exit releases it even if
 # bootstrap fails with setup-incomplete still present.
 exec 9> "$setup_lock"
@@ -50,28 +42,10 @@ flock -x 9
 
 # SSH and user configuration change before the boot policy. A failed update
 # must force setup even when the next request rolls back to the old version.
-: > "$setup_pending"
 rm -f "$active_marker"
-if ! getent group "$ssh_user" > /dev/null 2>&1; then
-  if command -v groupadd > /dev/null 2>&1; then
-    groupadd "$ssh_user"
-  elif command -v addgroup > /dev/null 2>&1; then
-    addgroup "$ssh_user"
-  else
-    echo "cannot create missing group: $ssh_user" >&2
-    exit 1
-  fi
-fi
-if ! id -u "$ssh_user" > /dev/null 2>&1; then
-  if command -v useradd > /dev/null 2>&1; then
-    useradd -m -g "$ssh_user" -s "$ssh_shell" "$ssh_user"
-  elif command -v adduser > /dev/null 2>&1; then
-    adduser -D -G "$ssh_user" -s "$ssh_shell" "$ssh_user"
-  else
-    echo "cannot create missing user: $ssh_user" >&2
-    exit 1
-  fi
-fi
+: > "$setup_pending"
+ensure_group "$ssh_user" login
+ensure_user "$ssh_user" "$ssh_user" "$ssh_shell"
 
 ssh_home=$(getent passwd "$ssh_user" | cut -d: -f6)
 if [ -z "$ssh_home" ]; then
@@ -81,8 +55,7 @@ mkdir -p "$ssh_home/.ssh"
 chmod 0700 "$ssh_home/.ssh"
 install_file "$ssh_home/.ssh/authorized_keys" 0600 decode "$auth_key_b64"
 install_file /etc/ssh/ssh_host_ed25519_key 0600 decode "$host_key_b64"
-install_file "$guest_host_key.pub" 0644 decode "$host_key_pub_b64"
-install_file /etc/ssh/ssh_host_ed25519_key.pub 0644 cat "$guest_host_key.pub"
+install_file /etc/ssh/ssh_host_ed25519_key.pub 0644 decode "$host_key_pub_b64"
 chown -R "$ssh_user:$ssh_user" "$ssh_home/.ssh"
 passwd -d "$ssh_user" > /dev/null 2>&1 || true
 
@@ -132,4 +105,4 @@ set -eu
 "$guest_dir/prepare-runtime"
 exec "$guest_dir/image-init" "\$@"
 INIT
-rm -f "$active_marker" "$setup_pending"
+rm -f "$setup_pending"

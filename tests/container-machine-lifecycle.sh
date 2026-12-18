@@ -16,7 +16,7 @@ new_fixture() {
   export machine_name=nix-builder machine_action=start image_tag=example/builder:latest
   export image_context="$tmp" image_containerfile="" guest_payload="$tmp/payload"
   export runtime_lib="$root/scripts/runtime.sh"
-  export guest_layout="$root/scripts/guest/layout.sh" host_key_path="$workdir/ssh_host_ed25519_key"
+  export guest_sources="$root/scripts/guest" host_key_path="$workdir/ssh_host_ed25519_key"
   export machine_create_cpus=4 machine_create_memory=8G machine_create_home_mount=none
   export machine_boot_retry_delay_seconds=0 bootstrap_version=enabled-300
   export machine_inspection_retry_delay_seconds=0
@@ -235,11 +235,6 @@ for target in "$bootstrap_version" updated; do
 done
 
 new_fixture markers ready
-# Even a matching live marker cannot authorize an incomplete configuration.
-touch "$tmp/incomplete"
-lifecycle
-grep -Fxq bootstrap "$log"
-
 # A reachable guest can repair a missing marker. Transport errors are fatal.
 : > "$log"
 rm "$tmp/live"

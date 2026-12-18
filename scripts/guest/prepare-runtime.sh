@@ -1,36 +1,19 @@
-#!/bin/sh
-# Prepare build users and devices, start the requested idle policy and publish
-# the active version for this boot. The host prepends the guest layout.
+# shellcheck shell=sh
+# Prepare build users and devices, start idle policy and publish this boot.
+# Globals:
+#   setup_lock, boot_policy, setup_pending, active_marker, watchdog, idle_log
 set -eu
 : "${setup_lock:?}" "${boot_policy:?}" "${setup_pending:?}" "${active_marker:?}" "${watchdog:?}" "${idle_log:?}"
 
 build_group=nixbld
-if ! getent group "$build_group" > /dev/null 2>&1; then
-  if command -v groupadd > /dev/null 2>&1; then
-    groupadd --system --gid 30000 "$build_group" 2> /dev/null || groupadd --system "$build_group"
-  elif command -v addgroup > /dev/null 2>&1; then
-    addgroup -S -g 30000 "$build_group" 2> /dev/null || addgroup -S "$build_group"
-  else
-    echo "hexbox: neither groupadd nor addgroup is available" >&2
-    exit 1
-  fi
-fi
+ensure_group "$build_group" build
 
 # Lix enumerates the explicit group list, even for users with this primary GID.
 members=$(getent group "$build_group" | cut -d: -f4)
 index=1
 while [ "$index" -le 32 ]; do
   build_user="$build_group$index"
-  if ! id -u "$build_user" > /dev/null 2>&1; then
-    if command -v useradd > /dev/null 2>&1; then
-      useradd --system --no-create-home --shell /sbin/nologin --gid "$build_group" "$build_user"
-    elif command -v adduser > /dev/null 2>&1; then
-      adduser -S -D -H -s /sbin/nologin -G "$build_group" "$build_user"
-    else
-      echo "hexbox: neither useradd nor adduser is available" >&2
-      exit 1
-    fi
-  fi
+  ensure_user "$build_user" "$build_group"
   case ",$members," in
     *,"$build_user",*) ;;
     *)
@@ -73,7 +56,6 @@ read -r idle_enable timeout_seconds bootstrap_version < "$boot_policy"
 # so a migrated disk never starts two watchdogs.
 rm -f /etc/hexbox/idle-enable /etc/hexbox/idle-timeout-seconds
 if [ -e "$setup_pending" ]; then
-  rm -f "$active_marker"
   exit 0
 fi
 if [ "$idle_enable" = true ]; then
@@ -83,6 +65,4 @@ fi
 # A previous boot can have published the same policy on the persistent disk.
 boot_id=$(cat /proc/sys/kernel/random/boot_id)
 test -n "$boot_id"
-tmp=$(mktemp "$active_marker.XXXXXXXX")
-printf '%s %s\n' "$bootstrap_version" "$boot_id" > "$tmp"
-mv -f "$tmp" "$active_marker"
+install_file "$active_marker" 0644 printf '%s %s\n' "$bootstrap_version" "$boot_id"

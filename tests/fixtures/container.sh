@@ -2,6 +2,8 @@
 # Model Apple machine commands against one isolated fixture directory.
 set -eu
 : "${machine_name:?}"
+# shellcheck source=/dev/null
+. "${guest_sources:?}/layout.sh"
 cd "${fixture:?}"
 echo "$*" >> log
 start_instance() {
@@ -20,7 +22,6 @@ guest_shell() {
     case "$argument" in
       "${disk_marker:?}") argument=$fixture/disk-id ;;
       "${active_marker:?}") argument=$fixture/live ;;
-      "${setup_pending:?}") argument=$fixture/incomplete ;;
       /proc/sys/kernel/random/boot_id) argument=$fixture/boot-id ;;
       /*)
         echo "Unexpected guest path $argument" >&2
@@ -117,7 +118,7 @@ case "$1 $2" in
     if [ -f swap-on-read ]; then echo "$machine_name-replacement" > instance; fi
     [ "$1" = /bin/cat ] || exit 3
     case "$2" in
-      "${guest_host_key:?}.pub") cat guest-key ;;
+      "${legacy_host_public_key:?}") cat guest-key ;;
       "${disk_marker:?}") cat disk-id ;;
       *) exit 3 ;;
     esac
@@ -166,18 +167,15 @@ case "$1 $2" in
         guest_shell "$@"
         ;;
       */bin/sh\ -s)
-        if [ -f swap-after-boot ]; then
+        if read -r policy; then
+          echo bootstrap >> log
+          echo "$policy" > version
+          if [ -f delayed ]; then echo "$policy $(cat boot-id)" > live; fi
+          [ ! -f interrupt ]
+        elif [ -f swap-after-boot ]; then
           echo "$machine_name-replacement" > instance
           echo replacement-boot > boot-id
         fi
-        ;;
-      *bootstrap)
-        read -r policy
-        echo bootstrap >> log
-        rm -f incomplete
-        echo "$policy" > version
-        if [ -f delayed ]; then echo "$policy $(cat boot-id)" > live; fi
-        [ ! -f interrupt ]
         ;;
       *true) ;;
       *) exit 3 ;;

@@ -1,16 +1,19 @@
-#!/usr/bin/env bash
+# shellcheck shell=bash
 # Stream one self-contained bootstrap to the guest shell over stdin.
 # Globals:
-#   The module supplies the guest sources, host key paths and requested policy.
+#   guest_sources, ssh_key_path, host_key_path, ssh_user, ssh_port, idle_log,
+#   idle_enable, timeout_seconds, bootstrap_version
 # Outputs:
 #   Shell assignments followed by the program. Never log the resulting stream.
-set -euo pipefail
+: "${idle_log:?}"
 : "${guest_sources:?}" "${ssh_key_path:?}" "${host_key_path:?}"
 : "${ssh_user:?}" "${ssh_port:?}" "${idle_enable:?}" "${timeout_seconds:?}" "${bootstrap_version:?}"
 
 # Encode each input separately so the guest needs no positional argument order.
 # Arguments:
 #   Variable name. Data comes from stdin and can contain shell metacharacters.
+# Outputs:
+#   A shell assignment with the base64-encoded input.
 encode() {
   local encoded
   encoded=$(base64 | tr -d '\n')
@@ -24,14 +27,16 @@ for key in "$ssh_key_path.pub" "$host_key_path" "$host_key_path.pub"; do
   fi
 done
 
-cat "$guest_sources/layout.sh"
+shared=("$guest_sources/layout.sh" "$guest_sources/install-file.sh" "$guest_sources/accounts.sh")
+cat "${shared[@]}"
 encode auth_key_b64 < "$ssh_key_path.pub"
 encode host_key_b64 < "$host_key_path"
 encode host_key_pub_b64 < "$host_key_path.pub"
 encode watchdog_b64 < "$guest_sources/idle-watchdog.sh"
 {
   echo '#!/bin/sh'
-  cat "$guest_sources/layout.sh" "$guest_sources/prepare-runtime.sh"
+  printf "idle_log='%s'\n" "$idle_log"
+  cat "${shared[@]}" "$guest_sources/prepare-runtime.sh"
 } | encode runtime_prepare_b64
 printf '%s' "$ssh_user" | encode ssh_user_b64
 printf 'ssh_port=%s\nidle_enable=%s\ntimeout_seconds=%s\nbootstrap_version=%s\n' \
