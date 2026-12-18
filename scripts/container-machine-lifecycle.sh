@@ -2,8 +2,11 @@
 # Reconcile one machine under an exclusive lock. The Nix wrapper supplies paths,
 # image identity and machine settings. Run with errexit and pipefail enabled.
 # Globals:
-#   The Nix wrapper provides the following bindings. An empty Containerfile
-#   selects a registry image.
+#   machine_request, machine_action, machine_name, machine_generation,
+#   runtime_dir, workdir, flock_bin, machine_status, bootstrap_version,
+#   container_bin, timeout_bin, runtime_lib, guest_sources, guest_payload,
+#   host_key_path, image_tag, image_containerfile (empty for a registry image),
+#   image_context, machine_create_cpus, machine_create_memory, machine_create_home_mount
 : "${machine_request:?}" "${machine_action:?}" "${machine_name:?}" "${machine_generation:?}"
 : "${runtime_dir:?}" "${workdir:?}" "${flock_bin:?}" "${machine_status:?}" "${bootstrap_version:?}"
 : "${container_bin:?}" "${timeout_bin:?}" "${guest_payload:?}" "${image_tag:?}" "${image_containerfile?}"
@@ -212,15 +215,24 @@ new_disk_id() {
   od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
 }
 
+# Validate the disk ID used by host records and guest enrollment.
+# Arguments:
+#   Candidate disk ID.
+# Returns:
+#   Zero for exactly 16 bytes in lowercase hexadecimal.
+valid_disk_id() {
+  [[ $1 =~ ^[0-9a-f]{32}$ ]]
+}
+
 # Install the reserved ID only on the boot that proved ownership.
 # Globals:
-#   timeout_bin, container_bin, disk_marker
+#   timeout_bin, container_bin, disk_marker, guest_sources
 # Arguments:
 #   Backing container ID and the random ID reserved for its disk.
 # Returns:
 #   Nonzero if the marker could not be written and verified.
 enroll_disk() {
-  [[ $2 =~ ^[0-9a-f]{32}$ ]] || return 1
+  valid_disk_id "$2" || return 1
   {
     cat "$guest_sources/install-file.sh"
     cat << 'GUEST'
@@ -236,62 +248,76 @@ GUEST
 # Globals:
 #   machine_generation, machine_name
 # Arguments:
-#   Phase (pending, pending with a backing container ID, or ready) and disk ID.
+#   Phase, disk ID and optional backing container ID for pending enrollment.
 # Returns:
 #   Nonzero if the ID is invalid or the record could not be replaced.
 write_record() {
   local tmp
-  [[ $2 =~ ^[0-9a-f]{32}$ ]] || return 1
+  valid_disk_id "$2" || return 1
   tmp=$(mktemp ./machine-generation.XXXXXXXX) || return 1
-  if ! printf '%s %s %s %s\n' "$1" "$2" "$machine_generation" "$machine_name" > "$tmp" ||
+  if ! printf '%s %s %s %s%s\n' "$1" "$2" "$machine_generation" "$machine_name" "${3:+ $3}" > "$tmp" ||
     ! mv -f "$tmp" machine-generation; then
     rm -f "$tmp"
     return 1
   fi
 }
 
-# Read the directory's record before deciding whether to reuse or create a disk.
+# Load the disk record in its on-disk order. Missing and malformed records
+# are distinct because only the former permits automatic creation.
 # Globals:
-#   machine_name, workdir
-# Outputs:
-#   Phase and generation followed by any disk and enrollment IDs.
-#   A missing or malformed file yields "absent" or "invalid" respectively.
+#   machine_name, workdir. Sets phase, disk_id, generation and enrollment.
 # Returns:
-#   Nonzero if the file cannot be read or belongs to another machine.
+#   Nonzero if the record cannot be read or belongs to another machine.
 read_record() {
-  local record phase generation disk_id name enrollment=''
-  local legacy='^([0-9a-f]{64})( (.+))?$'
-  if [ ! -e machine-generation ]; then
-    echo absent
-    return
-  fi
+  local record name extra
+  phase=absent
+  disk_id=''
+  generation=''
+  enrollment=''
+  if [ ! -e machine-generation ]; then return 0; fi
   if [ ! -f machine-generation ] || ! record=$(cat machine-generation); then
     echo "hexbox: cannot read $workdir/machine-generation" >&2
     return 1
   fi
-  if [[ $record =~ $legacy ]]; then
+  # Released builders wrote only a generation. Retire this migration when
+  # upgrades from those builders no longer need to preserve their disks.
+  if [[ $record =~ ^[0-9a-f]{64}$ ]]; then
     phase=legacy
-    generation=${BASH_REMATCH[1]}
-    name=${BASH_REMATCH[3]:-}
-    disk_id=''
-  else
-    read -r phase disk_id generation name <<< "$record"
-    if ! [[ $disk_id =~ ^[0-9a-f]{32}$ && $generation =~ ^[0-9a-f]{64}$ ]] ||
-      ! [[ $phase =~ ^(ready|pending(:[^[:space:]]+)?)$ ]] ||
-      [ -z "$name" ] || [ "$record" != "$phase $disk_id $generation $name" ]; then
-      echo invalid
-      return
-    fi
-    if [[ $phase == pending:* ]]; then
-      enrollment=${phase#pending:}
-      phase=pending
-    fi
+    generation=$record
+    return 0
   fi
-  if [ -n "$name" ] && [ "$name" != "$machine_name" ]; then
+  read -r phase disk_id generation name enrollment extra <<< "$record"
+  if ! valid_disk_id "$disk_id" || ! [[ $generation =~ ^[0-9a-f]{64}$ ]] ||
+    ! [[ $phase =~ ^(ready|pending)$ ]] || [ -z "$name" ] ||
+    [ "$record" != "$phase $disk_id $generation $name${enrollment:+ $enrollment}" ] ||
+    [[ -n $extra || ($phase == ready && -n $enrollment) ]]; then
+    phase=invalid
+    return 0
+  fi
+  if [ "$name" != "$machine_name" ]; then
     echo "hexbox: $workdir belongs to $name. Restore that containerName or choose a separate workingDirectory for $machine_name." >&2
     return 1
   fi
-  printf '%s %s %s %s\n' "$phase" "$generation" "$disk_id" "$enrollment"
+}
+
+# Release the temporary image tag on every exit after tagging succeeds.
+# Globals:
+#   timeout_bin, container_bin, creation_tag
+# Outputs:
+#   A warning on stderr if cleanup fails.
+delete_creation_tag() {
+  "$timeout_bin" 30 "$container_bin" image delete "$creation_tag" > /dev/null ||
+    echo "hexbox: could not remove temporary tag $creation_tag" >&2
+}
+
+# Mark a pending setup ready only after a fresh boot confirms the policy.
+# Arguments:
+#   Reserved disk ID.
+# Returns:
+#   Nonzero if setup, reboot or record replacement fails.
+finish_setup() {
+  bootstrap_and_boot "$1"
+  write_record ready "$1"
 }
 
 # Reserve and enroll a new disk. An existing machine implies explicit reset.
@@ -300,6 +326,8 @@ read_record() {
 #   container_bin, timeout_bin and machine_status.
 # Arguments:
 #   Inspected state before replacement.
+# Returns:
+#   Nonzero if replacement or enrollment cannot finish.
 replace_machine() {
   local disk_id instance
   prepare_image
@@ -308,7 +336,7 @@ replace_machine() {
   disk_id=$(new_disk_id)
   creation_tag="localhost/hexbox-machine:$disk_id"
   "$container_bin" image tag "$image_tag" "$creation_tag" > /dev/null
-  trap '"$timeout_bin" 30 "$container_bin" image delete "$creation_tag" > /dev/null || echo "hexbox: could not remove temporary tag $creation_tag" >&2' EXIT
+  trap delete_creation_tag EXIT
   if [ "$1" != missing ]; then
     remove_machine
   fi
@@ -325,57 +353,70 @@ replace_machine() {
   fi
   # Keep the reservation if the additional boot proof cannot be saved.
   # Successful enrollment still makes the reserved ID verifiable.
-  write_record "pending:$instance" "$disk_id" ||
+  write_record pending "$disk_id" "$instance" ||
     echo "hexbox: could not save boot identity, recovery will require the disk marker" >&2
   enroll_disk "$instance" "$disk_id"
-  bootstrap_and_boot "$disk_id"
-  write_record ready "$disk_id"
+  finish_setup "$disk_id"
 }
 
-# Reuse a verified disk, migrating legacy records or completing pending setup.
+# Identify the current disk before changing its settings. Only the original
+# creation boot may finish enrollment without an existing marker.
 # Globals:
-#   machine_name, machine_generation, machine_status, bootstrap_version,
-#   timeout_bin, container_bin and the machine_create_* resource settings.
+#   phase, enrollment, machine_status. Updates disk_id during migration.
 # Arguments:
-#   Inspected state, record phase, generation, disk ID and enrollment ID.
-reuse_machine() {
-  local state=$1 phase=$2 generation=$3 disk_id=$4 enrollment=$5 instance current_version
-  if [ "$generation" != "$machine_generation" ]; then
-    echo "hexbox: image changed for $machine_name. Restore the previous image settings or run 'hb builder reset' to delete its guest store and apply the change." >&2
-    return 1
-  fi
-  # A stopped disk must boot once for inspection with its old settings.
-  if [ "$state" = stopped ]; then
+#   Machine state before inspection.
+# Returns:
+#   Nonzero if ownership or enrollment fails.
+identify_disk() {
+  local instance
+  if [ "$1" = stopped ]; then
     guest_script < /dev/null > /dev/null
   elif [ "$phase" = ready ]; then
     boot_machine "$disk_id"
   fi
-  if [ -n "$enrollment" ] && [ "$state" = running ] && [ "$("$machine_status" --instance)" = "$enrollment" ]; then
+  if [ -n "$enrollment" ] && [ "$1" = running ] && [ "$("$machine_status" --instance)" = "$enrollment" ]; then
     enroll_disk "$enrollment" "$disk_id"
-  else
-    instance=$(verify_disk "$disk_id")
+    return
   fi
+  instance=$(verify_disk "$disk_id")
   if [ "$phase" = legacy ]; then
     disk_id=$(new_disk_id)
     enroll_disk "$instance" "$disk_id"
   fi
-  # Only a verified disk may be stopped for resource changes.
+}
+
+# Reuse a verified disk or resume incomplete setup under the lifecycle lock.
+# Globals:
+#   phase, disk_id, generation, machine_generation, machine_name, bootstrap_version,
+#   timeout_bin, container_bin and the machine_create_* resource settings.
+# Arguments:
+#   Inspected machine state.
+# Returns:
+#   Nonzero on an image mismatch or a failed transition.
+reuse_machine() {
+  local state=$1 current_version
+  if [ "$generation" != "$machine_generation" ]; then
+    echo "hexbox: image changed for $machine_name. Restore the previous image settings or run 'hb builder reset' to delete its guest store and apply the change." >&2
+    return 1
+  fi
+  identify_disk "$state"
+  # Inspection booted a stopped disk with its previous resource settings.
   if [ "$state" = stopped ]; then stop_machine "$disk_id"; fi
   "$timeout_bin" 5 "$container_bin" machine set -n "$machine_name" \
     cpus="$machine_create_cpus" memory="$machine_create_memory" home-mount="$machine_create_home_mount" > /dev/null
-  if [ "$phase" != pending ]; then
-    if [ "$state" = stopped ]; then boot_machine "$disk_id"; fi
-    current_version=$(active_version)
-    if [ "$current_version" = "$bootstrap_version" ]; then
-      if [ "$phase" = legacy ]; then write_record ready "$disk_id"; fi
-      return 0
-    fi
+  if [ "$phase" = pending ]; then
+    finish_setup "$disk_id"
+    return
+  fi
+  if [ "$state" = stopped ]; then boot_machine "$disk_id"; fi
+  current_version=$(active_version)
+  if [ "$current_version" != "$bootstrap_version" ]; then
     # The previous init can publish the new policy before the final reboot.
     write_record pending "$disk_id"
+    finish_setup "$disk_id"
+  elif [ "$phase" = legacy ]; then
+    write_record ready "$disk_id"
   fi
-
-  bootstrap_and_boot "$disk_id"
-  write_record ready "$disk_id"
 }
 
 # Dispatch one locked request. Only an explicit reset permits removal.
@@ -384,10 +425,11 @@ reuse_machine() {
 #   timeout_bin, container_bin
 # Arguments:
 #   start, stop or reset.
+# Returns:
+#   2 for an unknown request, otherwise the lifecycle operation status.
 reconcile_machine() {
-  local state record phase generation disk_id enrollment
-  record=$(read_record)
-  read -r phase generation disk_id enrollment <<< "$record"
+  local state phase disk_id generation enrollment
+  read_record
   if ! runtime_status; then runtime_start > /dev/null; fi
   if ! state=$("$machine_status"); then
     sleep "${machine_inspection_retry_delay_seconds:-1}"
@@ -409,7 +451,7 @@ reconcile_machine() {
   elif [ "$1" = stop ]; then
     stop_machine "$disk_id"
   elif [ "$1" = start ]; then
-    reuse_machine "$state" "$phase" "$generation" "$disk_id" "$enrollment"
+    reuse_machine "$state"
   else
     return 2
   fi

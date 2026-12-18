@@ -48,7 +48,7 @@ again and run `hb builder reset`. A reset deletes the guest store.
 
 | File | What it is |
 |---|---|
-| `machine-generation` | Setup phase, disk ID, image identity and machine name. A pending record can also identify the first boot |
+| `machine-generation` | Setup phase, disk ID, image identity and machine name. A pending enrollment adds the first boot ID as a fifth field |
 | `hexbox-readiness.log` | Start and outcome of each SSH wait. Each switch clears this log |
 | `builder-image/Containerfile` | A copy for inspection. Builds use the immutable recipe from the Nix store |
 

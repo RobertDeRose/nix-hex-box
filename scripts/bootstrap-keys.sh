@@ -9,6 +9,7 @@ if [ ! -f "$ssh_key_path" ]; then
 fi
 
 if [ ! -f "$host_key_path" ]; then
+  # verify_disk checks this original name when migrating generation-only records.
   /usr/bin/ssh-keygen -t ed25519 -f "$host_key_path" -N "" -C "$machine_name-host"
 fi
 
