@@ -9,6 +9,29 @@ start_instance() {
   echo "$machine_name-$$" > instance
   echo "boot-$$" > boot-id
 }
+
+# Execute the production stdin script, mapping named guest paths to the
+# fixture. Preserve policy arguments without assuming their positions.
+guest_shell() {
+  [ "$1" = /bin/sh ] && [ "$2" = -s ] || exit 3
+  shift 2
+  for argument; do
+    shift
+    case "$argument" in
+      "${disk_marker:?}") argument=$fixture/disk-id ;;
+      "${active_marker:?}") argument=$fixture/live ;;
+      "${setup_pending:?}") argument=$fixture/incomplete ;;
+      /proc/sys/kernel/random/boot_id) argument=$fixture/boot-id ;;
+      /*)
+        echo "Unexpected guest path $argument" >&2
+        exit 3
+        ;;
+    esac
+    set -- "$@" "$argument"
+  done
+  exec /bin/sh -s "$@"
+}
+
 case "$1 $2" in
   "system status") [ ! -f service-down ] ;;
   "system start") rm -f service-down ;;
@@ -68,19 +91,34 @@ case "$1 $2" in
     echo stopped > machine
     rm -f stale
     ;;
-  "exec --user")
-    shift 3
-    if [ "$1" = -i ]; then
-      [ "$2" = "$(cat instance)" ] && [ ! -f fail-enroll ] || exit 1
-      shift 5
-      exec /bin/sh -s "$fixture/disk-id" "$@"
+  "exec "*)
+    shift
+    user=
+    interactive=
+    while [ "$#" -gt 0 ]; do
+      case "$1" in
+        --user)
+          user=$2
+          shift 2
+          ;;
+        -i)
+          interactive=1
+          shift
+          ;;
+        *) break ;;
+      esac
+    done
+    [ "$user" = 0:0 ] && [ "$1" = "$(cat instance)" ] || exit 1
+    shift
+    if [ "$1" = /bin/sh ]; then
+      [ -n "$interactive" ] && [ ! -f fail-enroll ] || exit 1
+      guest_shell "$@"
     fi
-    [ "$1" = "$(cat instance)" ] || exit 1
     if [ -f swap-on-read ]; then echo "$machine_name-replacement" > instance; fi
-    case "$3" in
-      *ssh_host_ed25519_key.pub) cat guest-key ;;
-      *machine-id) cat disk-id ;;
-      *boot_id) cat boot-id ;;
+    [ "$1" = /bin/cat ] || exit 3
+    case "$2" in
+      "${guest_host_key:?}.pub") cat guest-key ;;
+      "${disk_marker:?}") cat disk-id ;;
       *) exit 3 ;;
     esac
     ;;
@@ -123,10 +161,9 @@ case "$1 $2" in
       fi
     fi
     case "$*" in
-      *bootstrap-version*)
+      *" ${active_marker:?} "*)
         [ ! -f transport-failure ] || exit 8
-        shift 4
-        exec /bin/sh -s live boot-id "$1" "$2" incomplete
+        guest_shell "$@"
         ;;
       */bin/sh\ -s)
         if [ -f swap-after-boot ]; then
@@ -137,6 +174,7 @@ case "$1 $2" in
       *bootstrap)
         read -r policy
         echo bootstrap >> log
+        rm -f incomplete
         echo "$policy" > version
         if [ -f delayed ]; then echo "$policy $(cat boot-id)" > live; fi
         [ ! -f interrupt ]

@@ -7,6 +7,7 @@
 declare -a destinations stages
 file_count=0
 state_directory=
+previous_mode=
 ownership_log=
 
 # Preserve access to an existing state tree if publication later fails.

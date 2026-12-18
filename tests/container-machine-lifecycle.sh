@@ -235,6 +235,11 @@ for target in "$bootstrap_version" updated; do
 done
 
 new_fixture markers ready
+# Even a matching live marker cannot authorize an incomplete configuration.
+touch "$tmp/incomplete"
+lifecycle
+grep -Fxq bootstrap "$log"
+
 # A reachable guest can repair a missing marker. Transport errors are fatal.
 : > "$log"
 rm "$tmp/live"
@@ -387,7 +392,13 @@ new_fixture record ready
 mkdir "$tmp/bin"
 cat > "$tmp/bin/mv" << 'EOF'
 #!/bin/sh
-if [ "$3" = machine-generation ] && grep -q "^${fail_phase:-ready} " "$2"; then exit 1; fi
+for arg do
+  case "$arg" in
+    -*) ;;
+    machine-generation) if grep -q "^${fail_phase:-ready} " "$source_file"; then exit 1; fi ;;
+    *) source_file=$arg ;;
+  esac
+done
 exec /bin/mv "$@"
 EOF
 chmod +x "$tmp/bin/mv"

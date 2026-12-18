@@ -63,8 +63,8 @@ boot_machine() {
   return 1
 }
 
-# Only an explicit reset may remove a machine. The runtime deletes by name,
-# so it cannot enforce an earlier identity check on the same disk.
+# Remove a machine during explicit reset. The runtime deletes by name, so
+# it cannot enforce an earlier identity check on the same disk.
 # Globals:
 #   timeout_bin, container_bin, machine_name, machine_status
 # Returns:
@@ -99,8 +99,8 @@ prepare_image() {
   fi
 }
 
-# A failed create may still finish later. Leave the original error visible
-# and let the next start inspect the machine before deciding what to do.
+# Create one machine and report the runtime error without retrying.
+# A timed-out creation can still finish before the next inspection.
 # Globals:
 #   timeout_bin, container_bin, creation_tag, machine_name,
 #   machine_create_cpus, machine_create_memory, machine_create_home_mount
@@ -206,6 +206,8 @@ verify_disk() {
 }
 
 # Generate a new ID even if a custom image shipped with a disk marker.
+# Outputs:
+#   A 32-character lowercase hexadecimal disk ID.
 new_disk_id() {
   od -An -N16 -tx1 /dev/urandom | tr -d ' \n'
 }
@@ -230,10 +232,12 @@ GUEST
 }
 
 # Replace the disk record atomically. Pending setup can resume with new settings.
-# Arguments:
-#   Phase (pending, pending with a backing container ID, or ready) and disk ID.
 # Globals:
 #   machine_generation, machine_name
+# Arguments:
+#   Phase (pending, pending with a backing container ID, or ready) and disk ID.
+# Returns:
+#   Nonzero if the ID is invalid or the record could not be replaced.
 write_record() {
   local tmp
   [[ $2 =~ ^[0-9a-f]{32}$ ]] || return 1
