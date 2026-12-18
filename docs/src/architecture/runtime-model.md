@@ -35,14 +35,14 @@ settings to keep using the machine, or save any data you need and run
 `hb builder reset`. **Reset deletes the named machine and its guest store.**
 Outputs already copied back to your Mac are unaffected.
 
-Activation, startup and reset share a system-wide lock. If a switch
+Activation, startup, stop and reset share a system-wide lock. If a switch
 finishes before an older request gets the lock, HexBox rejects that request,
 even after a change of `workingDirectory`. Retry with the installed `hb`.
 
 Each machine name needs its own state directory. Changing `containerName`
 doesn't change the default `workingDirectory`. Set both together when
 creating a second builder. If the disk record names another machine,
-startup and reset stop before changing either machine or its record.
+startup, stop and reset stop before changing either machine or its record.
 To switch back, restore the original name and directory together.
 
 Reset pulls or builds the replacement before removing the existing machine.
@@ -61,10 +61,13 @@ is removed on exit. `hb builder inspect` still shows the creation reference.
 If the disk ID write fails, `hb builder repair` can retry it on the same boot
 only if the Mac saved the running instance ID. Otherwise, and after a
 restart, repair requires the matching disk ID on the guest. A pending record
-allows setup to resume only for the original image. Repair reapplies the
-current CPU, memory and home mount settings before rebooting.
+allows setup to resume only for the original image. Each start reapplies the
+[resource settings](../getting-started/configuration.md#machine-size). They
+take effect at the next boot.
 
-If a record is missing, unreadable or unrelated, startup stops. Restore the
+If both machine and record are missing, startup creates a new machine.
+An existing machine requires a record. Startup refuses a malformed, unreadable
+or unrelated record even when the machine is missing. Restore the
 matching state directory or return to the original `workingDirectory`.
 Migration of an older record requires a matching image hash, the original
 guest host public key and the machine name in its generated key comment.
@@ -72,7 +75,9 @@ An older custom image can require an explicit reset because the new identity
 uses file contents. Confirm the name and save anything you need before resetting.
 
 Changing the SSH user, port, idle settings or guest setup scripts updates the
-machine in place. Before bootstrap, HexBox marks the disk as `pending` on
+machine in place. **Switch when no builds are running.** The next start
+request, including a build's SSH connection, can interrupt active jobs by
+restarting the guest. Before bootstrap, HexBox marks the disk as `pending` on
 your Mac. Bootstrap starts the guest with its previous init program. That
 program can read the new settings, so HexBox stops the guest again and
 boots it with the updated program. The store survives.
@@ -82,7 +87,6 @@ timeout and version consistent. HexBox marks the disk `ready` only after
 the final boot reports the requested version and its Linux boot ID together.
 If setup is interrupted, the next start repeats setup on the verified disk,
 even if you rolled back the settings or the earlier boot reported that version.
-A failed connection still stops repair.
 
 ## Starting and stopping
 

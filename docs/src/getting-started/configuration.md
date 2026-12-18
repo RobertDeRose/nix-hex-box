@@ -59,8 +59,10 @@ services.container-builder.idleShutdown.enable = false;
 ```
 
 The watchdog samples established SSH connections every 30 seconds. A failed
-check resets the idle timer. Changing the policy restarts the guest on the
-next start request and keeps its store.
+check resets the idle timer. Changing idle settings, the SSH user or the port
+restarts the guest on the next start request, including a new build's SSH
+connection. **Wait for active builds to finish before switching.** The restart
+interrupts running builds but keeps the store.
 
 ## Access to your home folder
 

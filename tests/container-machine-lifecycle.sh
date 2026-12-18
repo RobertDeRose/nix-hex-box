@@ -3,34 +3,41 @@
 set -euo pipefail
 
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
-tmp=$(mktemp -d)
-trap 'rm -rf "$tmp"' EXIT
-export workdir="$tmp/state" container_bin="$tmp/container" machine_status="$tmp/status"
-export machine_name=nix-builder machine_action=start image_tag=example/builder:latest
-export image_context="$tmp" image_containerfile="" bootstrap_machine="$tmp/bootstrap"
-export machine_create_cpus=4 machine_create_memory=8G machine_create_home_mount=none
-export machine_boot_retry_delay_seconds=0 bootstrap_version=enabled-300
-export machine_inspection_retry_delay_seconds=0
-export machine_generation
-machine_generation=$(printf '%064d' 1)
-export timeout_bin=timeout jq_bin=jq flock_bin=flock
-export fixture="$tmp" status_source="$root/scripts/machine-status.sh"
-log="$tmp/log"
-record="$workdir/machine-generation"
-export machine_request=active-wrapper
-export runtime_dir="$tmp/runtime"
-mkdir -p "$workdir" "$runtime_dir"
-touch "$runtime_dir/lifecycle.lock"
-chmod 0444 "$runtime_dir/lifecycle.lock"
-echo "$machine_request" > "$runtime_dir/active-machine"
+suite=$(mktemp -d)
+trap 'rm -rf "$suite"' EXIT
+trap 'echo "Lifecycle scenario ${scenario:-setup} failed at line $LINENO" >&2' ERR
 
-cat > "$machine_status" << 'EOF'
+# Each scenario owns its runtime, guest and host state, including failure flags.
+new_fixture() {
+  scenario=$1
+  tmp="$suite/$scenario"
+  mkdir "$tmp"
+  export workdir="$tmp/state" container_bin="$tmp/container" machine_status="$tmp/status"
+  export machine_name=nix-builder machine_action=start image_tag=example/builder:latest
+  export image_context="$tmp" image_containerfile="" bootstrap_machine="$tmp/bootstrap"
+  export machine_create_cpus=4 machine_create_memory=8G machine_create_home_mount=none
+  export machine_boot_retry_delay_seconds=0 bootstrap_version=enabled-300
+  export machine_inspection_retry_delay_seconds=0
+  export machine_generation
+  machine_generation=$(printf '%064d' 1)
+  export timeout_bin=timeout jq_bin=jq flock_bin=flock
+  export fixture="$tmp" status_source="$root/scripts/machine-status.sh"
+  log="$tmp/log"
+  record="$workdir/machine-generation"
+  export machine_request=active-wrapper
+  export runtime_dir="$tmp/runtime"
+  mkdir -p "$workdir" "$runtime_dir"
+  touch "$runtime_dir/lifecycle.lock"
+  chmod 0444 "$runtime_dir/lifecycle.lock"
+  echo "$machine_request" > "$runtime_dir/active-machine"
+
+  cat > "$machine_status" << 'EOF'
 #!/usr/bin/env bash
 set -euo pipefail
 # shellcheck disable=SC1090
 source "$status_source"
 EOF
-cat > "$bootstrap_machine" << 'EOF'
+  cat > "$bootstrap_machine" << 'EOF'
 #!/bin/sh
 set -eu
 # The bootstrap preflight boots the guest using its previous settings.
@@ -41,108 +48,12 @@ echo "$bootstrap_version" > "$fixture/version"
 if [ -f "$fixture/delayed" ]; then echo "$bootstrap_version $(cat "$fixture/boot-id")" > "$fixture/live"; fi
 [ ! -f "$fixture/interrupt" ]
 EOF
-cat > "$container_bin" << 'EOF'
-#!/bin/sh
-set -eu
-cd "$fixture"
-echo "$*" >> log
-start_instance() {
-  echo running > machine
-  echo "$machine_name-$$" > instance
-  echo "boot-$$" > boot-id
+  cp "$root/tests/fixtures/container.sh" "$container_bin"
+  chmod +x "$machine_status" "$bootstrap_machine" "$container_bin"
+  echo missing > "$tmp/machine"
+  if [ "$2" = ready ]; then lifecycle; fi
+  : > "$log"
 }
-case "$1 $2" in
-  "system status") [ ! -f service-down ] ;;
-  "system start") rm -f service-down ;;
-  "machine set") ;;
-  "image pull") [ ! -f pull-failure ] ;;
-  "image tag") [ ! -f tag-failure ] && echo "$4" > tag ;;
-  "image delete") [ "$3" = "$(cat tag)" ] && rm tag ;;
-  "image inspect") [ "$3" = example/builder:latest ] || [ -f cached ] ;;
-  "build --pull") [ ! -f build-failure ] ;;
-  "machine inspect")
-    if [ -f slow ]; then rm slow; exit 124; fi
-    case "$(cat machine)" in
-      missing) echo "Error: notFound: container machine with ID $3 not found" >&2; exit 1 ;;
-      unavailable) echo "service not found" >&2; exit 1 ;;
-      unknown) echo 'bad JSON' ;;
-      ambiguous) printf '%s\n' '{"status":"running"}' '{"status":"stopped"}' ;;
-      timeout) exit 124 ;;
-      starting) echo '{"status":"starting"}' ;;
-      *) printf '[{"id":"%s","status":"%s","containerId":"%s","image":{"reference":"%s"}}]\n' "$3" "$(cat machine)" "$(cat instance)" "$(cat image-ref)" ;;
-    esac ;;
-  "machine create")
-    [ "$(cat machine)" = missing ] || exit 2
-    if [ -f reject-create ]; then echo 'invalid memory size' >&2; exit 2; fi
-    if [ -f hold ]; then
-      touch creating
-      while [ -f hold ]; do sleep 0.05; done
-    fi
-    start_instance
-    echo "$3" > image-ref
-    if [ -f replaced ]; then
-      echo example/builder:latest > image-ref
-      echo "$machine_name-other" > instance
-    fi
-    rm -f disk-id
-    echo initial > version
-    if [ -f late-success ]; then exit 1; fi ;;
-  "machine stop")
-    echo stopped > machine
-    rm -f stale ;;
-  "stop "*)
-    [ "$2" = "$(cat instance)" ] || exit 1
-    echo stopped > machine
-    rm -f stale ;;
-  "exec --user")
-    shift 3
-    if [ "$1" = -i ]; then
-      [ "$2" = "$(cat instance)" ] && [ ! -f fail-enroll ] || exit 1
-      shift 5
-      exec /bin/sh -s "$fixture/disk-id" "$@"
-    fi
-    [ "$1" = "$(cat instance)" ] || exit 1
-    if [ -f swap-on-read ]; then echo "$machine_name-replacement" > instance; fi
-    case "$3" in
-      *ssh_host_ed25519_key.pub) cat guest-key ;;
-      *machine-id) cat disk-id ;;
-      *boot_id) cat boot-id ;;
-      *) exit 3 ;;
-    esac ;;
-  "machine rm")
-    if [ -f uncertain-removal ]; then touch slow; exit 1; fi
-    if [ -f busy ]; then rm busy; exit 1; fi
-    if [ -f cannot-remove ]; then exit 2; fi
-    echo missing > machine
-    if [ -f late-remove ]; then exit 9; fi ;;
-  "machine run")
-    [ ! -f stale ] || exit 1
-    if [ "$(cat machine)" = stopped ]; then
-      start_instance
-      if [ -f delayed ] && [ "$7" = true ]; then
-        rm delayed
-        (sleep 0.4; echo "$(cat version) $(cat boot-id)" > live) </dev/null >/dev/null 2>&1 &
-      else
-        echo "$(cat version) $(cat boot-id)" > live
-      fi
-    fi
-    case "$*" in
-      *bootstrap-version*)
-        [ ! -f transport-failure ] || exit 8
-        shift 10
-        exec /bin/sh -s live boot-id "$@" ;;
-      */bin/sh\ -s)
-        if [ -f swap-after-boot ]; then
-          echo "$machine_name-replacement" > instance
-          echo replacement-boot > boot-id
-        fi ;;
-      *true | *preflight) ;;
-      *) exit 3 ;;
-    esac ;;
-  *) echo "Unexpected fake command: $*" >&2; exit 4 ;;
-esac
-EOF
-chmod +x "$machine_status" "$bootstrap_machine" "$container_bin"
 
 # A fresh shell keeps errexit active even when asserting failures.
 lifecycle() {
@@ -164,6 +75,7 @@ reject_command() {
   fi
 }
 
+new_fixture creation missing
 # A rejected request cannot justify stopping the owner's other containers.
 echo missing > "$tmp/machine"
 touch "$tmp/reject-create"
@@ -185,6 +97,7 @@ grep -Fxq "machine create localhost/hexbox-machine:$(cat "$tmp/disk-id") --name 
 [ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
 [ "$(cat "$tmp/live")" = "$bootstrap_version $(cat "$tmp/boot-id")" ]
 
+new_fixture directory ready
 # A new machine name does not free the original builder's state directory.
 mkdir "$tmp/other" "$tmp/other-state"
 echo missing > "$tmp/other/machine"
@@ -211,6 +124,7 @@ if grep -q '^machine rm ' "$tmp/other/log"; then exit 1; fi
 lifecycle
 cmp "$record" "$tmp/original"
 
+new_fixture inspection ready
 # One transient inspection timeout does not justify stopping the whole service.
 : > "$log"
 touch "$tmp/slow"
@@ -258,6 +172,7 @@ reject_command 'machine create'
 reject_command 'machine stop'
 reject_command 'system stop'
 
+new_fixture migration ready
 # A legacy record is tied to the old machine by the installed host public key.
 echo running > "$tmp/machine"
 echo "$machine_generation" > "$record"
@@ -275,6 +190,7 @@ reject_command 'bootstrap'
 lifecycle
 [ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
 
+new_fixture recovery ready
 # A failed probe must never stop a running guest with an unrelated disk.
 touch "$tmp/stale"
 mv "$tmp/disk-id" "$tmp/saved-id"
@@ -293,6 +209,7 @@ lifecycle
 reject_command 'machine rm'
 reject_command '/sbin/init'
 
+new_fixture policy ready
 for policy in disabled enabled-300 enabled-600; do
   : > "$log"
   bootstrap_version="$policy" lifecycle
@@ -322,6 +239,7 @@ for target in "$bootstrap_version" updated; do
   reject_command 'machine rm'
 done
 
+new_fixture markers ready
 # A reachable guest can repair a missing marker. Transport errors are fatal.
 : > "$log"
 rm "$tmp/live"
@@ -336,6 +254,7 @@ rm "$tmp/transport-failure"
 if grep -Fxq bootstrap "$log"; then exit 1; fi
 reject_command 'machine rm'
 
+new_fixture disk ready
 # Reusing a machine name cannot authorize changes to another disk.
 mv "$tmp/disk-id" "$tmp/original-id"
 : > "$log"
@@ -362,6 +281,7 @@ for swap in swap-after-boot swap-on-read; do
 done
 mv "$tmp/original-id" "$tmp/disk-id"
 
+new_fixture image ready
 # An image change alone cannot authorize replacing even a verified disk.
 machine_generation=$(printf '%064d' 2)
 : > "$log"
@@ -401,6 +321,8 @@ reject_command 'build --pull'
 reject_command 'image pull'
 rm "$tmp/cached"
 
+new_fixture reset ready
+machine_action=reset
 # Reset tolerates late removal but propagates genuine failures.
 : > "$log"
 touch "$tmp/busy" "$tmp/late-remove"
@@ -443,6 +365,7 @@ reject_command bootstrap
 [ ! -e "$tmp/tag" ]
 rm "$tmp/replaced"
 
+new_fixture resume missing
 # An interruption after creation can resume only on the original disk.
 touch "$tmp/interrupt"
 machine_create_memory=1G expect_failure
@@ -464,6 +387,7 @@ reject_command 'machine rm'
 grep -Fxq bootstrap "$log"
 [ "$(cat "$record")" = "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" ]
 
+new_fixture record ready
 # Failure to publish the final record must leave a resumable pending setup.
 mkdir "$tmp/bin"
 cat > "$tmp/bin/mv" << 'EOF'
@@ -510,8 +434,9 @@ lifecycle
 grep -q '^ready ' "$record"
 reject_command 'machine create'
 
+new_fixture lock missing
 # A delayed first creation must hold the lock across the entire transition.
-for other in start reset; do
+for other in start stop reset; do
   : > "$log"
   echo missing > "$tmp/machine"
   touch "$tmp/hold"
@@ -533,10 +458,25 @@ for other in start reset; do
   rm "$tmp/hold" "$tmp/creating"
   wait "$first"
   wait "$second"
-  if [ "$other" = start ]; then
+  if [ "$other" = stop ]; then [ "$(cat "$tmp/machine")" = stopped ]; fi
+  if [ "$other" != reset ]; then
     [ "$(grep -c '^machine create ' "$log")" -eq 1 ]
   else
     [ "$(grep -c '^machine create ' "$log")" -eq 2 ]
   fi
 done
+
+new_fixture stop ready
+machine_request=obsolete machine_action=stop expect_failure
+[ ! -s "$log" ]
+mv "$tmp/disk-id" "$tmp/saved-id"
+machine_action=stop expect_failure
+reject_command 'stop '
+mv "$tmp/saved-id" "$tmp/disk-id"
+machine_action=stop lifecycle
+[ "$(cat "$tmp/machine")" = stopped ]
+: > "$log"
+machine_action=stop lifecycle
+reject_command 'machine run'
+reject_command 'machine create'
 echo 'container machine lifecycle tests passed'

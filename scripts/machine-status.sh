@@ -1,7 +1,14 @@
-# shellcheck shell=bash disable=SC2154
+# shellcheck shell=bash
 # Print one stable state, or the backing container ID for this boot only.
+# Globals:
+#   timeout_bin, container_bin, machine_name, jq_bin
 # Arguments:
 #   --instance [image] requires a running machine and optionally its creation tag.
+# Outputs:
+#   running, stopped or missing. Instance mode prints the backing container ID.
+# Returns:
+#   Nonzero for ambiguous results, failed inspection or an unmatched instance.
+: "${timeout_bin:?}" "${container_bin:?}" "${machine_name:?}" "${jq_bin:?}"
 if inspection=$("$timeout_bin" --foreground 5 "$container_bin" machine inspect "$machine_name" 2>&1); then
   # The filter uses jq variables supplied by --arg.
   # shellcheck disable=SC2016

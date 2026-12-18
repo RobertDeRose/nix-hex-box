@@ -248,11 +248,7 @@ let
   startScript = mkMachineScript "start";
   resetScript = mkMachineScript "reset";
 
-  stopScript = pkgs.writeShellScript "hexbox-stop-machine" ''
-    set -euo pipefail
-    ${asOwner}
-    exec ${pkgs.coreutils}/bin/timeout 30 ${escapeShellArg containerCommand} machine stop ${escapeShellArg machineName}
-  '';
+  stopScript = mkMachineScript "stop";
 
   # Bound the entire polling loop, including a slow last probe or long sleep.
   waitScript = pkgs.writeShellScript "hexbox-wait" (builtins.readFile ./../scripts/wait-for.sh);

@@ -44,7 +44,7 @@ includes the repository, version, Containerfile content hash and
   once only if inspection confirms the machine is stopped.
 - The guest `/nix` store lives in the machine's persistent storage and survives
   stop/start cycles.
-- Activation, startup and reset use a root-managed lock and active marker in
+- Activation, startup, stop and reset use a root-managed lock and active marker in
   `/private/var/db/hexbox`. Moving the state directory preserves both.
   On a failed key refresh or publication, activation attempts to restore
   the previous entry points and state directory access. A failed file

@@ -1,6 +1,13 @@
-# shellcheck shell=bash disable=SC2154
+# shellcheck shell=bash
 # Reconcile one machine under an exclusive lock. The Nix wrapper supplies paths,
 # image identity and machine settings. Run with errexit and pipefail enabled.
+# Globals:
+#   The Nix wrapper provides the following bindings. An empty Containerfile
+#   selects a registry image.
+: "${machine_request:?}" "${machine_action:?}" "${machine_name:?}" "${machine_generation:?}"
+: "${runtime_dir:?}" "${workdir:?}" "${flock_bin:?}" "${machine_status:?}" "${bootstrap_version:?}"
+: "${container_bin:?}" "${timeout_bin:?}" "${bootstrap_machine:?}" "${image_tag:?}" "${image_containerfile?}"
+: "${image_context:?}" "${machine_create_cpus:?}" "${machine_create_memory:?}" "${machine_create_home_mount:?}"
 
 # Stop the verified backing container and wait for the machine to stop.
 # Globals:
@@ -15,7 +22,7 @@ stop_machine() {
     return 0
   fi
   # A failed liveness probe alone is not permission to stop a guest.
-  instance=$(verify_guest running "$1") || return 1
+  instance=$(verify_disk "$1") || return 1
   "$timeout_bin" 30 "$container_bin" stop "$instance" > /dev/null 2>&1 || true
   for ((attempt = 0; attempt < 30; attempt++)); do
     if [ "$("$machine_status")" = stopped ]; then
@@ -146,8 +153,8 @@ done
 GUEST
 }
 
-# Bootstrap uses machine run, which boots the previous init and watchdog.
-# Stop again so the next boot loads the new guest configuration.
+# Stop active workloads before rewriting configuration. Bootstrap boots the
+# previous init, so stop it again before testing the new boot policy.
 # Globals:
 #   bootstrap_machine
 # Arguments:
@@ -162,27 +169,24 @@ bootstrap_and_boot() {
   active_version --wait
 }
 
-# Read identity from one backing container. Another client can start a stopped
-# machine before inspection, so leave an unverified boot alone.
+# Read the disk identity from one running backing container.
+# Another client can start it during inspection. Leave an unverified boot alone.
 # Globals:
 #   machine_name, machine_status, timeout_bin, container_bin
 # Arguments:
-#   Initial state and expected disk ID (empty for legacy migration).
+#   Expected disk ID (empty for legacy migration).
 # Outputs:
 #   Prints the verified backing container ID.
 # Returns:
 #   Nonzero on a missing marker, mismatch or failed inspection.
-verify_guest() {
-  local path=machine-id expected=$2 actual instance
+verify_disk() {
+  local path=machine-id expected=$1 actual instance
   if [ -z "$expected" ]; then
     # Legacy host key comments also bind the disk to its original name.
     path=ssh_host_ed25519_key.pub
     expected=$(cut -d ' ' -f 1-2 ssh_host_ed25519_key.pub)
     [ -n "$expected" ] || return 1
     expected="$expected $machine_name-host"
-  fi
-  if [ "$1" = stopped ]; then
-    guest_script < /dev/null > /dev/null || return 1
   fi
   instance=$("$machine_status" --instance) || return 1
   if actual=$("$timeout_bin" 60 "$container_bin" exec --user 0:0 "$instance" \
@@ -274,17 +278,98 @@ read_record() {
   printf '%s %s %s %s\n' "$phase" "$generation" "$disk_id" "$enrollment"
 }
 
-# Reconcile an existing guest or create a replacement under the lifecycle lock.
+# Reserve and enroll a new disk. An existing machine implies explicit reset.
 # Globals:
-#   timeout_bin, container_bin, machine_status, machine_name, machine_generation,
-#   bootstrap_version, machine_create_cpus, machine_create_memory, machine_create_home_mount,
-#   machine_inspection_retry_delay_seconds. Sets creation_tag for the exit trap.
+#   Sets creation_tag for the exit trap. Uses image_tag, machine_name,
+#   container_bin, timeout_bin and machine_status.
 # Arguments:
-#   start or reset. Only reset may discard an existing guest.
-# Returns:
-#   Exits on an uncertain inspection or failed transition.
+#   Inspected state before replacement.
+replace_machine() {
+  local disk_id instance
+  prepare_image
+  # Apple create returns only the name. Its snapshot retains the image
+  # reference, so a unique local tag binds the instance to this creation.
+  disk_id=$(new_disk_id)
+  creation_tag="localhost/hexbox-machine:$disk_id"
+  "$container_bin" image tag "$image_tag" "$creation_tag" > /dev/null
+  trap '"$timeout_bin" 30 "$container_bin" image delete "$creation_tag" > /dev/null || echo "hexbox: could not remove temporary tag $creation_tag" >&2' EXIT
+  if [ "$1" != missing ]; then
+    remove_machine
+  fi
+  # Reserve the ID before creation. A failed first write cannot strand a
+  # new guest, and a pending ID can never authorize removal.
+  write_record pending "$disk_id"
+  if ! create_machine; then
+    rm -f machine-generation
+    return 1
+  fi
+  if ! instance=$("$machine_status" --instance "$creation_tag"); then
+    echo "hexbox: cannot confirm newly created $machine_name. Refusing enrollment." >&2
+    return 1
+  fi
+  # Keep the reservation if the additional boot proof cannot be saved.
+  # Successful enrollment still makes the reserved ID verifiable.
+  write_record "pending:$instance" "$disk_id" ||
+    echo "hexbox: could not save boot identity, recovery will require the disk marker" >&2
+  enroll_disk "$instance" "$disk_id"
+  bootstrap_and_boot "$disk_id"
+  write_record ready "$disk_id"
+}
+
+# Reuse a verified disk, migrating legacy records or completing pending setup.
+# Globals:
+#   machine_name, machine_generation, machine_status, bootstrap_version,
+#   timeout_bin, container_bin and the machine_create_* resource settings.
+# Arguments:
+#   Inspected state, record phase, generation, disk ID and enrollment ID.
+reuse_machine() {
+  local state=$1 phase=$2 generation=$3 disk_id=$4 enrollment=$5 instance current_version
+  if [ "$generation" != "$machine_generation" ]; then
+    echo "hexbox: image changed for $machine_name. Restore the previous image settings or run 'hb builder reset' to delete its guest store and apply the change." >&2
+    return 1
+  fi
+  # A stopped disk must boot once for inspection with its old settings.
+  if [ "$state" = stopped ]; then
+    guest_script < /dev/null > /dev/null
+  elif [ "$phase" = ready ]; then
+    boot_machine "$disk_id"
+  fi
+  if [ -n "$enrollment" ] && [ "$state" = running ] && [ "$("$machine_status" --instance)" = "$enrollment" ]; then
+    enroll_disk "$enrollment" "$disk_id"
+  else
+    instance=$(verify_disk "$disk_id")
+  fi
+  if [ "$phase" = legacy ]; then
+    disk_id=$(new_disk_id)
+    enroll_disk "$instance" "$disk_id"
+  fi
+  # Only a verified disk may be stopped for resource changes.
+  if [ "$state" = stopped ]; then stop_machine "$disk_id"; fi
+  "$timeout_bin" 5 "$container_bin" machine set -n "$machine_name" \
+    cpus="$machine_create_cpus" memory="$machine_create_memory" home-mount="$machine_create_home_mount" > /dev/null
+  if [ "$phase" != pending ]; then
+    if [ "$state" = stopped ]; then boot_machine "$disk_id"; fi
+    current_version=$(active_version)
+    if [ "$current_version" = "$bootstrap_version" ]; then
+      if [ "$phase" = legacy ]; then write_record ready "$disk_id"; fi
+      return 0
+    fi
+    # The previous init can publish the new policy before the final reboot.
+    write_record pending "$disk_id"
+  fi
+
+  bootstrap_and_boot "$disk_id"
+  write_record ready "$disk_id"
+}
+
+# Dispatch one locked request. Only an explicit reset permits removal.
+# Globals:
+#   machine_name, machine_status, machine_inspection_retry_delay_seconds,
+#   timeout_bin, container_bin
+# Arguments:
+#   start, stop or reset.
 reconcile_machine() {
-  local state record phase generation disk_id instance enrollment current_version
+  local state record phase generation disk_id enrollment
   record=$(read_record)
   read -r phase generation disk_id enrollment <<< "$record"
   if ! "$timeout_bin" 5 "$container_bin" system status > /dev/null 2>&1; then
@@ -298,70 +383,22 @@ reconcile_machine() {
     fi
   fi
 
-  if [[ $1 == reset || ($state == missing && $phase != invalid) ]]; then
-    prepare_image
-    # Apple create returns only the name. Its snapshot retains the image
-    # reference, so a unique local tag binds the instance to this creation.
-    disk_id=$(new_disk_id)
-    creation_tag="localhost/hexbox-machine:$disk_id"
-    "$container_bin" image tag "$image_tag" "$creation_tag" > /dev/null
-    trap '"$timeout_bin" 30 "$container_bin" image delete "$creation_tag" > /dev/null || echo "hexbox: could not remove temporary tag $creation_tag" >&2' EXIT
-    if [ "$1" = reset ] && [ "$state" != missing ]; then
-      remove_machine
-    fi
-    # Reserve the ID before creation. A failed first write cannot strand a
-    # new guest, and a pending ID can never authorize removal.
-    write_record pending "$disk_id"
-    if ! create_machine; then
-      rm -f machine-generation
-      return 1
-    fi
-    if ! instance=$("$machine_status" --instance "$creation_tag"); then
-      echo "hexbox: cannot confirm newly created $machine_name. Refusing enrollment." >&2
-      return 1
-    fi
-    # Keep the reservation if the additional boot proof cannot be saved.
-    # Successful enrollment still makes the reserved ID verifiable.
-    write_record "pending:$instance" "$disk_id" ||
-      echo "hexbox: could not save boot identity, recovery will require the disk marker" >&2
-    enroll_disk "$instance" "$disk_id"
+  if [ "$1" = reset ]; then
+    replace_machine "$state"
+  elif [ "$1" = stop ] && [ "$state" != running ]; then
+    return 0
+  elif [ "$1" = start ] && [ "$state" = missing ] && [ "$phase" != invalid ]; then
+    replace_machine "$state"
+  elif [ "$phase" = absent ] || [ "$phase" = invalid ]; then
+    echo "hexbox: cannot verify $machine_name. Restore its matching machine-generation file or explicitly run 'hb builder reset' to delete its store." >&2
+    return 1
+  elif [ "$1" = stop ]; then
+    stop_machine "$disk_id"
+  elif [ "$1" = start ]; then
+    reuse_machine "$state" "$phase" "$generation" "$disk_id" "$enrollment"
   else
-    if [ "$phase" = absent ] || [ "$phase" = invalid ]; then
-      echo "hexbox: cannot verify $machine_name. Restore its matching machine-generation file or explicitly run 'hb builder reset' to delete its store." >&2
-      return 1
-    fi
-    if [ "$generation" != "$machine_generation" ]; then
-      echo "hexbox: image changed for $machine_name. Restore the previous image settings or run 'hb builder reset' to delete its guest store and apply the change." >&2
-      return 1
-    fi
-    if [ "$state" = running ] && [ "$phase" = ready ]; then boot_machine "$disk_id"; fi
-    if [ -n "$enrollment" ] && [ "$state" = running ] && [ "$("$machine_status" --instance)" = "$enrollment" ]; then
-      enroll_disk "$enrollment" "$disk_id"
-    else
-      instance=$(verify_guest "$state" "$disk_id")
-    fi
-    if [ "$phase" = legacy ]; then
-      disk_id=$(new_disk_id)
-      enroll_disk "$instance" "$disk_id"
-    fi
-    # Identity inspection boots a stopped guest. Restore its prior state so
-    # machine set takes effect on the intended boot.
-    if [ "$state" = stopped ]; then stop_machine "$disk_id"; fi
-    "$timeout_bin" 5 "$container_bin" machine set -n "$machine_name" \
-      cpus="$machine_create_cpus" memory="$machine_create_memory" home-mount="$machine_create_home_mount" > /dev/null
-    if [ "$phase" != pending ]; then
-      if [ "$state" = stopped ]; then boot_machine "$disk_id"; fi
-      current_version=$(active_version)
-      if [ "$current_version" = "$bootstrap_version" ]; then
-        if [ "$phase" = legacy ]; then write_record ready "$disk_id"; fi
-        return 0
-      fi
-      # The previous init can publish the new policy before the final reboot.
-      write_record pending "$disk_id"
-    fi
+    return 2
   fi
-  bootstrap_and_boot "$disk_id"
-  write_record ready "$disk_id"
 }
 
 # Check the owner's active program before touching a possibly retired directory.

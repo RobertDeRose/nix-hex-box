@@ -66,10 +66,19 @@ status skips that request. If the service is still stuck, stop it and start
 it again when other workloads can be interrupted.
 
 HexBox never stops the service to recover one builder. Startup retries an
-inconclusive inspection once. If creation fails, check the error and run
-`hb builder inspect` before retrying. A timed-out creation may still finish.
-During reset, HexBox checks whether a failed removal actually finished and
+inconclusive inspection once. During reset, HexBox checks whether a failed removal actually finished and
 retries removal once only if the machine is confirmed stopped.
+
+## Machine creation failed or timed out
+
+A timed-out creation can finish after HexBox has discarded its reservation.
+Run `hb builder inspect`. If the machine is confirmed absent, retry
+`hb builder repair`. If inspection itself fails, check the runtime first.
+
+If a machine appears without a matching record, HexBox cannot verify it.
+Confirm which machine it is and save any data you need. Restore the matching
+state directory if available. Only use `hb builder reset` if you intend to
+delete that machine and its store.
 
 ## Downloads from cache.nixos.org fail
 

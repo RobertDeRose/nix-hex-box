@@ -41,7 +41,7 @@ again and run `hb builder reset`. A reset deletes the guest store.
 |---|---|
 | `bootstrap-keys.sh` | Creates any missing keys above; each switch runs it |
 | `start-container.sh` | Starts the builder, creating or updating it as needed |
-| `stop-container.sh` | Stops the builder |
+| `stop-container.sh` | Stops only the verified running builder under the lifecycle lock |
 | `reset-container.sh` | Deletes the builder and creates a fresh one |
 | `bootstrap-machine.sh` | Installs or updates guest configuration during startup |
 | `proxy.sh` | The SSH `ProxyCommand` described in [How Nix reaches the builder](./networking.md) |
@@ -60,7 +60,7 @@ again and run `hb builder reset`. A reset deletes the guest store.
 ## Elsewhere
 
 - `/private/var/db/hexbox` is managed by root. The runtime opens
-  `lifecycle.lock` read-only to serialize activation, startup and reset.
+  `lifecycle.lock` read-only to serialize activation, startup, stop and reset.
   Only activation writes `active-machine`, which identifies the active
   lifecycle program. The system SSH configuration here is published with
   that marker. These paths stay fixed when `workingDirectory` changes.
