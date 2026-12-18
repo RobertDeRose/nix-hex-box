@@ -7,16 +7,22 @@ suite=$(mktemp -d)
 trap 'rm -rf "$suite"' EXIT
 
 # Include the current scenario for failed commands, including helper calls.
+# Arguments:
+#   Failure description or the command that triggered ERR.
 fail() {
-  echo "Lifecycle scenario ${scenario:-setup} failed at line ${BASH_LINENO[0]}: $*" >&2
+  # The last entry is the script boundary. The preceding call is the scenario.
+  local caller=$((${#BASH_LINENO[@]} - 2))
+  echo "Lifecycle scenario ${scenario:-setup} failed at line ${BASH_LINENO[caller]}: $*" >&2
   if [ -n "${log:-}" ] && [ -f "$log" ]; then tail -n 8 "$log" >&2; fi
   exit 1
 }
 trap 'fail "$BASH_COMMAND"' ERR
 
 # Compare expected and actual values with the caller location.
+# Arguments:
+#   Expected value and actual value.
 assert_equal() {
-  [ "$1" = "$2" ] || fail "line ${BASH_LINENO[0]} expected <$1>, got <$2>"
+  [ "$1" = "$2" ] || fail "expected <$1>, got <$2>"
 }
 
 # Check a file and show its contents when the expected text is missing.
@@ -25,7 +31,7 @@ assert_equal() {
 assert_contains() {
   if ! grep -q "${3:--F}" -- "$1" "$2"; then
     cat "$2" >&2
-    fail "line ${BASH_LINENO[0]} missing <$1> in $2"
+    fail "missing <$1> in $2"
   fi
 }
 
@@ -97,6 +103,10 @@ lifecycle() {
 }
 
 # Capture the lifecycle diagnostic and require the request to fail.
+# Globals:
+#   tmp holds the scenario's error output.
+# Arguments:
+#   None. Override the lifecycle environment at the call site.
 expect_failure() {
   if lifecycle > "$tmp/error" 2>&1; then
     fail 'Expected the lifecycle to fail'
@@ -104,10 +114,23 @@ expect_failure() {
 }
 
 # Reject a command prefix in the current runtime log.
+# Arguments:
+#   Literal command prefix that must be absent.
 reject_command() {
   if awk -v prefix="$1" 'index($0, prefix) == 1 {found=1} END {exit !found}' "$log"; then
     fail "Unexpected command matching $1"
   fi
+}
+
+# Check that ambiguous state cannot authorize a lifecycle change.
+expect_refusal() {
+  expect_failure
+  reject_command 'machine rm'
+  reject_command 'machine create'
+  reject_command 'machine set'
+  reject_command 'machine stop'
+  reject_command 'stop '
+  reject_command 'system stop'
 }
 
 new_fixture creation missing
@@ -120,9 +143,8 @@ reject_command 'system stop'
 reject_command 'system start'
 assert_equal 1 "$(grep -c '^machine create ' "$log")"
 [ ! -e "$record" ] || fail "Unexpected file $record"
-rm "$tmp/reject-create"
 
-: > "$log"
+new_fixture start-service missing
 touch "$tmp/service-down" "$tmp/delayed"
 lifecycle
 assert_contains 'system start --enable-kernel-install' "$log" -Fx
@@ -168,14 +190,14 @@ touch "$tmp/slow"
 lifecycle
 reject_command 'system stop'
 
+new_fixture instance-id ready
 # An instance lookup must never fall back to the reusable machine name.
-mv "$tmp/instance" "$tmp/boot"
 for identity in '' "$machine_name" unrelated-container; do
   echo "$identity" > "$tmp/instance"
   if "$machine_status" --instance; then fail "accepted invalid identity <$identity>"; fi
 done
-mv "$tmp/boot" "$tmp/instance"
 
+new_fixture stale-wrapper ready
 # Old CLI invocations cannot undo a newly activated configuration.
 : > "$log"
 machine_request=previous-wrapper machine_generation=$(printf '%064d' 3) expect_failure
@@ -187,30 +209,38 @@ workdir="$tmp/retired" machine_request=previous-wrapper machine_action=reset exp
 assert_contains 'stale or missing active configuration' "$tmp/error"
 [ ! -s "$log" ] || fail "Stale request reached the runtime"
 
-# Existing disks survive interrupted metadata, malformed inspections and renames.
-: > "$log"
-mv "$record" "$tmp/saved"
-expect_failure
+new_fixture missing-record ready
+rm "$record"
+expect_refusal
+
+new_fixture unreadable-record ready
+rm "$record"
 mkdir "$record"
-expect_failure
-rmdir "$record"
-for malformed in "garbage" "$(cat "$tmp/saved") spare" "pending $(cat "$tmp/disk-id") $machine_generation $machine_name first second"; do
+expect_refusal
+assert_contains 'cannot read' "$tmp/error"
+
+new_fixture malformed-record ready
+for malformed in "garbage" "$(cat "$record") spare" "pending $(cat "$tmp/disk-id") $machine_generation $machine_name first second"; do
   echo "$malformed" > "$record"
-  expect_failure
+  expect_refusal
   assert_contains 'cannot verify' "$tmp/error"
 done
+
+new_fixture legacy-image-change ready
 printf '%064d\n' 2 > "$record"
-expect_failure
-mv "$tmp/saved" "$record"
-machine_name=renamed expect_failure
+expect_refusal
+assert_contains 'image changed' "$tmp/error"
+
+new_fixture rename ready
+machine_name=renamed expect_refusal
+assert_contains 'workingDirectory' "$tmp/error"
+
 for state in timeout unknown ambiguous starting unavailable; do
+  new_fixture "inspection-$state" ready
   echo "$state" > "$tmp/machine"
-  expect_failure
+  expect_refusal
+  assert_contains 'cannot inspect' "$tmp/error"
 done
-reject_command 'machine rm'
-reject_command 'machine create'
-reject_command 'machine stop'
-reject_command 'system stop'
 
 new_fixture migration ready
 # A legacy record is tied to the old machine by the installed host public key.
@@ -230,18 +260,14 @@ reject_command 'bootstrap'
 lifecycle
 assert_record ready
 
-new_fixture recovery ready
+new_fixture stale-foreign-disk ready
 # A failed probe must never stop a running guest with an unrelated disk.
 touch "$tmp/stale"
-mv "$tmp/disk-id" "$tmp/saved-id"
 echo foreign > "$tmp/disk-id"
-: > "$log"
-expect_failure
-reject_command 'stop '
-mv "$tmp/saved-id" "$tmp/disk-id"
+expect_refusal
 
-# A verified guest can recover from a stale running state.
-: > "$log"
+new_fixture stale-owned-disk ready
+touch "$tmp/stale"
 lifecycle
 assert_record ready
 assert_equal 2 "$(grep -c '^machine run --root -i -n nix-builder true$' "$log")"
@@ -260,10 +286,9 @@ done
 
 # The old init can publish the new policy on the interim boot. Neither a
 # retry nor a rollback may accept that boot as a completed update.
-lifecycle
-disk=$(cat "$tmp/disk-id")
 for target in "$bootstrap_version" updated; do
-  : > "$log"
+  new_fixture "interrupted-policy-$target" ready
+  disk=$(cat "$tmp/disk-id")
   touch "$tmp/delayed" "$tmp/interrupt"
   bootstrap_version=updated expect_failure
   interim=$(cat "$tmp/boot-id")
@@ -279,47 +304,35 @@ for target in "$bootstrap_version" updated; do
   reject_command 'machine rm'
 done
 
-new_fixture markers ready
-# A reachable guest can repair a missing marker. Transport errors are fatal.
-: > "$log"
+new_fixture missing-active-marker ready
 rm "$tmp/live"
 lifecycle
 assert_contains bootstrap "$log" -Fx
 assert_equal "$bootstrap_version $(cat "$tmp/boot-id")" "$(cat "$tmp/live")"
 reject_command 'machine rm'
-: > "$log"
+
+new_fixture marker-transport-failure ready
 touch "$tmp/transport-failure"
 expect_failure
-rm "$tmp/transport-failure"
 reject_command 'bootstrap'
 reject_command 'machine rm'
 
-new_fixture disk ready
-# Reusing a machine name cannot authorize changes to another disk.
-mv "$tmp/disk-id" "$tmp/original-id"
-: > "$log"
-expect_failure
-echo 00000000000000000000000000000000 > "$tmp/disk-id"
-machine_generation=$(printf '%064d' 2) expect_failure
-reject_command 'machine set'
-reject_command 'machine stop'
-reject_command 'machine rm'
-reject_command 'stop nix-builder-'
-# A concurrent client might have started the stopped guest before inspection.
-echo stopped > "$tmp/machine"
-expect_failure
-assert_equal running "$(cat "$tmp/machine")"
-reject_command 'stop '
-for swap in swap-after-boot swap-on-read; do
-  : > "$log"
-  echo stopped > "$tmp/machine"
-  touch "$tmp/$swap"
-  expect_failure
+new_fixture missing-disk-id ready
+rm "$tmp/disk-id"
+expect_refusal
+assert_contains 'cannot verify disk identity' "$tmp/error"
+
+# Reusing a name cannot authorize changes to another disk, even with the same
+# image. A client can also replace a stopped guest during inspection.
+for state in running stopped swap-after-boot swap-on-read; do
+  new_fixture "foreign-disk-$state" ready
+  echo 00000000000000000000000000000000 > "$tmp/disk-id"
+  if [ "$state" != running ]; then echo stopped > "$tmp/machine"; fi
+  if [[ $state == swap-* ]]; then touch "$tmp/$state"; fi
+  expect_refusal
+  assert_contains 'cannot verify disk identity' "$tmp/error"
   assert_equal running "$(cat "$tmp/machine")"
-  reject_command 'stop '
-  rm "$tmp/$swap"
 done
-mv "$tmp/original-id" "$tmp/disk-id"
 
 new_fixture image ready
 # An image change alone cannot authorize replacing even a verified disk.
@@ -362,49 +375,44 @@ reject_command 'build --pull'
 reject_command 'image pull'
 rm "$tmp/cached"
 
-new_fixture reset ready
-machine_action=reset
-# Reset tolerates late removal but propagates genuine failures.
-: > "$log"
+new_fixture reset-late-removal ready
 touch "$tmp/busy" "$tmp/late-remove"
-lifecycle
+machine_action=reset lifecycle
 assert_equal 2 "$(grep -c '^machine rm ' "$log")"
 assert_equal running "$(cat "$tmp/machine")"
 reject_command 'system stop'
-rm "$tmp/late-remove"
+
+new_fixture reset-uncertain-removal ready
 touch "$tmp/uncertain-removal"
-: > "$log"
-expect_failure
+machine_action=reset expect_failure
 assert_equal 1 "$(grep -c '^machine rm ' "$log")"
 reject_command 'system stop'
 reject_command 'machine create'
-rm "$tmp/uncertain-removal"
+
+new_fixture reset-failed-removal ready
 touch "$tmp/cannot-remove"
-: > "$log"
-expect_failure
+machine_action=reset expect_failure
 assert_equal 2 "$(grep -c '^machine rm ' "$log")"
 reject_command 'system stop'
 reject_command 'machine create'
-rm "$tmp/cannot-remove"
-rm "$record"
+
+new_fixture reset-late-create ready
 # If creation reports failure, a guest that appeared cannot prove ownership.
+rm "$record"
 touch "$tmp/late-success"
-: > "$log"
-expect_failure
+machine_action=reset expect_failure
 reject_command 'system stop'
 assert_equal 1 "$(grep -c '^machine create ' "$log")"
 reject_command bootstrap
 [ ! -e "$record" ] || fail "Unexpected file $record"
-rm "$tmp/late-success"
 
+new_fixture reset-replaced ready
 # The same name and source image do not prove which machine we created.
-: > "$log"
 touch "$tmp/replaced"
-expect_failure
+machine_action=reset expect_failure
 reject_command 'exec --user 0:0 -i'
 reject_command bootstrap
 [ ! -e "$tmp/tag" ] || fail "Unexpected file $tmp/tag"
-rm "$tmp/replaced"
 
 new_fixture resume missing
 # An interruption after creation can resume only on the original disk.
@@ -427,8 +435,11 @@ reject_command 'machine rm'
 assert_contains bootstrap "$log" -Fx
 assert_record ready
 
-new_fixture record ready
-# Fail record replacement only for the selected phase.
+# Install a replacement for mv that fails one kind of record write.
+# Globals:
+#   tmp holds the fake. fail_phase selects pending, enrollment or ready.
+# Arguments:
+#   None. The phase is selected when the lifecycle runs.
 inject_record_failure() {
   mkdir "$tmp/bin"
   cat > "$tmp/bin/mv" << 'EOF'
@@ -436,7 +447,12 @@ inject_record_failure() {
 for arg do
   case "$arg" in
     -*) ;;
-    machine-generation) if grep -q "^${fail_phase:-ready} " "$source_file"; then exit 1; fi ;;
+    machine-generation)
+      # Only the second pending write includes the creation boot ID.
+      read -r phase disk generation name enrollment < "$source_file"
+      if [ -n "$enrollment" ]; then phase=enrollment; fi
+      if [ "$phase" = "${fail_phase:-ready}" ]; then exit 1; fi
+      ;;
     *) source_file=$arg ;;
   esac
 done
@@ -444,6 +460,8 @@ exec /bin/mv "$@"
 EOF
   chmod +x "$tmp/bin/mv"
 }
+
+new_fixture record ready
 inject_record_failure
 PATH="$tmp/bin:$PATH" fail_phase=pending bootstrap_version=changed expect_failure
 assert_record ready
@@ -462,10 +480,15 @@ reject_command 'machine create'
 
 new_fixture reservation missing
 inject_record_failure
-# Reserve a disk ID before creation, then retry enrollment on that boot alone.
+# A failed reservation must prevent creation.
 PATH="$tmp/bin:$PATH" fail_phase=pending expect_failure
 reject_command 'machine create'
-PATH="$tmp/bin:$PATH" fail_phase='pending [^ ]* [^ ]* [^ ]*' lifecycle
+
+new_fixture lost-boot-proof missing
+inject_record_failure
+# If only the boot proof write fails, successful enrollment still proves ownership.
+PATH="$tmp/bin:$PATH" fail_phase=enrollment lifecycle 2> "$tmp/error"
+assert_contains 'could not save boot identity' "$tmp/error"
 assert_record ready
 
 new_fixture enrollment missing
@@ -516,13 +539,15 @@ for other in start stop reset; do
   fi
 done
 
-new_fixture stop ready
+new_fixture stop-stale ready
 machine_request=obsolete machine_action=stop expect_failure
 [ ! -s "$log" ] || fail "Stale request reached the runtime"
-mv "$tmp/disk-id" "$tmp/saved-id"
-machine_action=stop expect_failure
-reject_command 'stop '
-mv "$tmp/saved-id" "$tmp/disk-id"
+
+new_fixture stop-unverified ready
+rm "$tmp/disk-id"
+machine_action=stop expect_refusal
+
+new_fixture stop ready
 machine_action=stop lifecycle
 assert_equal stopped "$(cat "$tmp/machine")"
 : > "$log"
