@@ -5,6 +5,7 @@ set -Eeuo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 suite=$(mktemp -d)
 trap 'rm -rf "$suite"' EXIT
+
 # Include the current scenario for failed commands, including helper calls.
 fail() {
   echo "Lifecycle scenario ${scenario:-setup} failed at line ${BASH_LINENO[0]}: $*" >&2
@@ -18,12 +19,27 @@ assert_equal() {
   [ "$1" = "$2" ] || fail "line ${BASH_LINENO[0]} expected <$1>, got <$2>"
 }
 
-# Check for a literal line fragment, showing the file on failure.
+# Check a file and show its contents when the expected text is missing.
+# Arguments:
+#   Pattern, file and optional grep mode (default literal match).
 assert_contains() {
-  if ! grep -Fq -- "$1" "$2"; then
+  if ! grep -q "${3:--F}" -- "$1" "$2"; then
     cat "$2" >&2
-    fail "missing <$1> in $2"
+    fail "line ${BASH_LINENO[0]} missing <$1> in $2"
   fi
+}
+
+# Verify the entire record against the disk attached to this fixture.
+# Arguments:
+#   Expected phase (ready or pending enrollment).
+assert_record() {
+  local fields
+  fields="$1 $(cat "$tmp/disk-id") $machine_generation $machine_name"
+  if [ "$1" = pending ]; then
+    # After bootstrap reboots the guest, enrollment still names the first instance.
+    fields+=" $(cat "$tmp/created-instance")"
+  fi
+  assert_equal "$fields" "$(cat "$record")"
 }
 
 # Allocate a separate runtime, guest and host state.
@@ -67,7 +83,11 @@ EOF
   cp "$root/tests/fixtures/container.sh" "$container_bin"
   chmod +x "$machine_status" "$guest_payload" "$container_bin"
   echo missing > "$tmp/machine"
-  if [ "$2" = ready ]; then lifecycle; fi
+  case "$2" in
+    ready) lifecycle ;;
+    missing) ;;
+    *) fail "Unknown initial fixture state <$2>" ;;
+  esac
   : > "$log"
 }
 
@@ -95,21 +115,21 @@ new_fixture creation missing
 echo missing > "$tmp/machine"
 touch "$tmp/reject-create"
 machine_create_memory=invalid expect_failure
-grep -q 'invalid memory size' "$tmp/error"
+assert_contains 'invalid memory size' "$tmp/error"
 reject_command 'system stop'
 reject_command 'system start'
 assert_equal 1 "$(grep -c '^machine create ' "$log")"
-[ ! -e "$record" ]
+[ ! -e "$record" ] || fail "Unexpected file $record"
 rm "$tmp/reject-create"
 
 : > "$log"
 touch "$tmp/service-down" "$tmp/delayed"
 lifecycle
-grep -Fxq 'system start --enable-kernel-install' "$log"
+assert_contains 'system start --enable-kernel-install' "$log" -Fx
 reject_command 'system stop'
-grep -Fxq "machine create localhost/hexbox-machine:$(cat "$tmp/disk-id") --name nix-builder --cpus 4 --memory 8G --home-mount none" "$log"
-[ ! -e "$tmp/tag" ]
-assert_equal "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" "$(cat "$record")"
+assert_contains "machine create localhost/hexbox-machine:$(cat "$tmp/disk-id") --name nix-builder --cpus 4 --memory 8G --home-mount none" "$log" -Fx
+[ ! -e "$tmp/tag" ] || fail "Unexpected file $tmp/tag"
+assert_record ready
 assert_equal "$bootstrap_version $(cat "$tmp/boot-id")" "$(cat "$tmp/live")"
 
 new_fixture directory ready
@@ -127,19 +147,19 @@ for phase in ready pending enrolling; do
   cp "$record" "$tmp/before"
   for action in start reset; do
     fixture="$tmp/other" machine_name=second machine_action="$action" expect_failure
-    grep -q 'workingDirectory' "$tmp/error"
-    cmp "$record" "$tmp/before"
+    assert_contains 'workingDirectory' "$tmp/error"
+    assert_equal "$(cat "$tmp/before")" "$(cat "$record")"
   done
 done
 if grep -Eq '^(image |machine (create|rm|stop) )' "$tmp/other/log"; then fail 'modified another machine'; fi
 cp "$tmp/original" "$record"
 fixture="$tmp/other" machine_name=second workdir="$tmp/other-state" lifecycle
-grep -q ' second$' "$tmp/other-state/machine-generation"
+assert_equal "ready $(cat "$tmp/other/disk-id") $machine_generation second" "$(cat "$tmp/other-state/machine-generation")"
 fixture="$tmp/other" machine_name=second machine_action=reset expect_failure
-grep -q 'workingDirectory' "$tmp/error"
+assert_contains 'workingDirectory' "$tmp/error"
 if grep -q '^machine rm ' "$tmp/other/log"; then fail 'removed another machine'; fi
 lifecycle
-cmp "$record" "$tmp/original"
+assert_equal "$(cat "$tmp/original")" "$(cat "$record")"
 
 new_fixture inspection ready
 # One transient inspection timeout does not justify stopping the whole service.
@@ -164,8 +184,8 @@ machine_request=previous-wrapper machine_action=reset expect_failure
 mkdir "$tmp/retired"
 echo previous-wrapper > "$tmp/retired/active-machine"
 workdir="$tmp/retired" machine_request=previous-wrapper machine_action=reset expect_failure
-grep -q 'stale or missing active configuration' "$tmp/error"
-[ ! -s "$log" ]
+assert_contains 'stale or missing active configuration' "$tmp/error"
+[ ! -s "$log" ] || fail "Stale request reached the runtime"
 
 # Existing disks survive interrupted metadata, malformed inspections and renames.
 : > "$log"
@@ -206,9 +226,9 @@ machine_name=other expect_failure
 reject_command 'machine set'
 reject_command 'machine rm'
 reject_command 'bootstrap'
-[ ! -e "$tmp/disk-id" ]
+[ ! -e "$tmp/disk-id" ] || fail "Unexpected file $tmp/disk-id"
 lifecycle
-assert_equal "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" "$(cat "$record")"
+assert_record ready
 
 new_fixture recovery ready
 # A failed probe must never stop a running guest with an unrelated disk.
@@ -223,7 +243,7 @@ mv "$tmp/saved-id" "$tmp/disk-id"
 # A verified guest can recover from a stale running state.
 : > "$log"
 lifecycle
-assert_equal "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" "$(cat "$record")"
+assert_record ready
 assert_equal 2 "$(grep -c '^machine run --root -i -n nix-builder true$' "$log")"
 assert_equal 1 "$(grep -c '^stop nix-builder-' "$log")"
 reject_command 'machine rm'
@@ -251,7 +271,7 @@ for target in "$bootstrap_version" updated; do
   assert_equal "pending $disk $machine_generation $machine_name" "$(cat "$record")"
   rm "$tmp/interrupt" "$tmp/delayed"
   bootstrap_version="$target" lifecycle
-  [ "$(cat "$tmp/boot-id")" != "$interim" ]
+  [ "$(cat "$tmp/boot-id")" != "$interim" ] || fail "Reused interrupted boot $interim"
   assert_equal "$target $(cat "$tmp/boot-id")" "$(cat "$tmp/live")"
   assert_equal "ready $disk $machine_generation $machine_name" "$(cat "$record")"
   assert_equal "$disk" "$(cat "$tmp/disk-id")"
@@ -264,7 +284,7 @@ new_fixture markers ready
 : > "$log"
 rm "$tmp/live"
 lifecycle
-grep -Fxq bootstrap "$log"
+assert_contains bootstrap "$log" -Fx
 assert_equal "$bootstrap_version $(cat "$tmp/boot-id")" "$(cat "$tmp/live")"
 reject_command 'machine rm'
 : > "$log"
@@ -374,7 +394,7 @@ expect_failure
 reject_command 'system stop'
 assert_equal 1 "$(grep -c '^machine create ' "$log")"
 reject_command bootstrap
-[ ! -f "$record" ]
+[ ! -e "$record" ] || fail "Unexpected file $record"
 rm "$tmp/late-success"
 
 # The same name and source image do not prove which machine we created.
@@ -383,7 +403,7 @@ touch "$tmp/replaced"
 expect_failure
 reject_command 'exec --user 0:0 -i'
 reject_command bootstrap
-[ ! -e "$tmp/tag" ]
+[ ! -e "$tmp/tag" ] || fail "Unexpected file $tmp/tag"
 rm "$tmp/replaced"
 
 new_fixture resume missing
@@ -391,8 +411,7 @@ new_fixture resume missing
 touch "$tmp/interrupt"
 machine_create_memory=1G expect_failure
 rm "$tmp/interrupt"
-assert_contains " $(cat "$tmp/disk-id") $machine_generation $machine_name" "$record"
-grep -Eq '^pending [^ ]+ [^ ]+ [^ ]+ [^ ]+$' "$record"
+assert_record pending
 machine_action=start
 : > "$log"
 machine_generation=$(printf '%064d' 9) expect_failure
@@ -402,11 +421,11 @@ reject_command 'machine rm'
 reject_command 'bootstrap'
 mv "$tmp/original-id" "$tmp/disk-id"
 lifecycle
-grep -Fxq 'machine set -n nix-builder cpus=4 memory=8G home-mount=none' "$log"
+assert_contains 'machine set -n nix-builder cpus=4 memory=8G home-mount=none' "$log" -Fx
 reject_command 'machine create'
 reject_command 'machine rm'
-grep -Fxq bootstrap "$log"
-assert_equal "ready $(cat "$tmp/disk-id") $machine_generation $machine_name" "$(cat "$record")"
+assert_contains bootstrap "$log" -Fx
+assert_record ready
 
 new_fixture record ready
 # Fail record replacement only for the selected phase.
@@ -427,17 +446,17 @@ EOF
 }
 inject_record_failure
 PATH="$tmp/bin:$PATH" fail_phase=pending bootstrap_version=changed expect_failure
-grep -q '^ready ' "$record"
+assert_record ready
 reject_command 'bootstrap'
 reject_command 'stop '
 
 new_fixture final-record ready
 inject_record_failure
 PATH="$tmp/bin:$PATH" machine_action=reset expect_failure
-grep -Eq '^pending [^ ]+ [^ ]+ [^ ]+ [^ ]+$' "$record"
+assert_record pending
 : > "$log"
 lifecycle
-grep -q '^ready ' "$record"
+assert_record ready
 reject_command 'machine rm'
 reject_command 'machine create'
 
@@ -447,7 +466,8 @@ inject_record_failure
 PATH="$tmp/bin:$PATH" fail_phase=pending expect_failure
 reject_command 'machine create'
 PATH="$tmp/bin:$PATH" fail_phase='pending [^ ]* [^ ]* [^ ]*' lifecycle
-grep -q '^ready ' "$record"
+assert_record ready
+
 new_fixture enrollment missing
 touch "$tmp/fail-enroll"
 expect_failure
@@ -462,7 +482,7 @@ reject_command 'bootstrap'
 reject_command 'machine rm'
 mv "$tmp/first-boot" "$tmp/instance"
 lifecycle
-grep -q '^ready ' "$record"
+assert_record ready
 reject_command 'machine create'
 
 new_fixture lock missing
@@ -477,11 +497,11 @@ for other in start stop reset; do
     if [ -f "$tmp/creating" ]; then break; fi
     sleep 0.05
   done
-  [ -f "$tmp/creating" ]
+  [ -f "$tmp/creating" ] || fail "First request never entered creation"
   if "$flock_bin" -n -E 42 8 8< "$runtime_dir/lifecycle.lock"; then
     fail 'Creation released the lifecycle lock early'
   else
-    [ "$?" -eq 42 ]
+    assert_equal 42 "$?"
   fi
   machine_action="$other" lifecycle &
   second=$!
@@ -498,7 +518,7 @@ done
 
 new_fixture stop ready
 machine_request=obsolete machine_action=stop expect_failure
-[ ! -s "$log" ]
+[ ! -s "$log" ] || fail "Stale request reached the runtime"
 mv "$tmp/disk-id" "$tmp/saved-id"
 machine_action=stop expect_failure
 reject_command 'stop '

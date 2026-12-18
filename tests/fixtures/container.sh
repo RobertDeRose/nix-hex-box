@@ -74,6 +74,7 @@ case "$1 $2" in
       while [ -f hold ]; do sleep 0.05; done
     fi
     start_instance
+    cp instance created-instance
     echo "$3" > image-ref
     if [ -f replaced ]; then
       echo example/builder:latest > image-ref
