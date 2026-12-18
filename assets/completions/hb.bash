@@ -12,7 +12,7 @@ _hb() {
   subcmd="${COMP_WORDS[2]:-}"
 
   if [ "$COMP_CWORD" -eq 1 ]; then
-    COMPREPLY=($(compgen -W "$groups help --help -h" -- "$cur"))
+    COMPREPLY=($(compgen -W "$groups help --help -h --version -V" -- "$cur"))
     return 0
   fi
 

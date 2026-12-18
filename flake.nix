@@ -16,16 +16,25 @@
       systems = [
         "aarch64-darwin"
         "x86_64-darwin"
+        # The portable Bash parser also runs in Linux CI.
+        "x86_64-linux"
+        "aarch64-linux"
       ];
 
-      flake = {
-        darwinModules.default = import ./modules/container-builder.nix;
-        darwinModules.container-builder = import ./modules/container-builder.nix;
+      flake.darwinModules = rec {
+        # Use this flake's parser even when the host uses different nixpkgs.
+        default =
+          args@{ pkgs, ... }:
+          import ./modules/container-builder.nix (
+            args // { hexboxParser = inputs.self.packages.${pkgs.stdenv.hostPlatform.system}.hb-parser; }
+          );
+        container-builder = default;
       };
 
       perSystem =
         { pkgs, system, ... }:
         {
+          packages.hb-parser = import ./modules/hb.nix pkgs;
           formatter = pkgs.nixfmt;
           checks = pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
             builder-image =

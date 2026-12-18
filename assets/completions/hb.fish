@@ -14,6 +14,7 @@ end
 
 complete -c hb -n __hb_at -a "$groups help"
 complete -c hb -n __hb_at -l help -s h
+complete -c hb -n __hb_at -l version -s V
 complete -c hb -n '__hb_at builder' -a "$builder help"
 complete -c hb -n '__hb_at doctor' -a "$doctor help"
 complete -c hb -n '__hb_at help' -a "$groups"

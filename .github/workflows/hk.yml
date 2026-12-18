@@ -2,6 +2,15 @@ name: Lint
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/hk.yml
+      - tests/completions.sh
+      - scripts/hb.sh
+      - modules/hb.nix
+      - flake.lock
+      - assets/completions/**
   pull_request:
     types: [opened, synchronize, reopened]
   workflow_call:
@@ -31,7 +40,7 @@ jobs:
           install: false
       - name: Install lint tools
         run: |
-          # Skip the release and commit tools. All native linters and argc are locked.
+          # Skip the release and commit tools. Install native linters from the lockfile.
           mise ls --local --current --json |
             jq -r 'keys[] | select(test("^(node$|npm:|pipx:)") | not)' |
             xargs mise install --locked
@@ -43,6 +52,11 @@ jobs:
           python3 tests/patch-lix-plan.py
       - name: Evaluate the enabled nix-darwin example
         run: nix eval --raw .#checks.aarch64-darwin.example.drvPath
+      - name: Test Bash, Zsh and Fish completions against the Nix-built CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fish zsh
+          bash tests/completions.sh
       - name: Test activation, machine lifecycle and CLI
         run: |
           bash tests/host-scripts.sh

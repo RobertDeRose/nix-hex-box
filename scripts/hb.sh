@@ -6,6 +6,8 @@ set -eo pipefail
 # @describe Helper CLI for nix-hex-box container-builder operations
 # @version @source@
 # @meta binname hb
+# @flag -h --help Show command help
+# @flag -V --version Show the CLI source version
 
 # Load the module's bindings only when a command needs them.
 # Globals:

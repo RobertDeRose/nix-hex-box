@@ -1,4 +1,4 @@
-{
+args@{
   config,
   lib,
   pkgs,
@@ -203,10 +203,8 @@ let
     ${builtins.readFile ../scripts/login-probe.sh}
   '';
 
-  # argc is a build dependency. The installed CLI needs only Bash.
-  hb = pkgs.runCommand "hb.sh" { nativeBuildInputs = [ pkgs.argc ]; } ''
-    bash ${../scripts/build-hb.sh} ${../scripts/hb.sh} "$out"
-  '';
+  # Direct imports outside the flake use the same recipe with the host packages.
+  hb = args.hexboxParser or (import ./hb.nix pkgs);
 
   helperScript = pkgs.writeShellScript "hb" ''
     set -euo pipefail

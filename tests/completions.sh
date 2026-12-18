@@ -19,7 +19,7 @@ if grep -Fq '<LINES>' <<< "$(bash_candidates builder logs boot '')"; then exit 1
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-bash scripts/build-hb.sh scripts/hb.sh "$tmp/hb"
+nix build --out-link "$tmp/hb" .#hb-parser
 cp assets/completions/hb.zsh "$tmp/_hb"
 # The zsh _describe stub returns the whole array without filtering prefixes.
 zsh_candidates() {
@@ -42,11 +42,16 @@ commands() {
   bash "$tmp/hb" "$@" --help | awk '/^COMMANDS:/{list=1;next} list && NF {print $1}'
 }
 
-logs_help=$(bash "$tmp/hb" builder logs --help)
-targets=$(sed -n 's/.*possible values: \([^]]*\)].*/\1/p' <<< "$logs_help" | tr -d ' ' | tr , '\n')
-flags=$(awk '/^  -/ {sub(/,/, "", $1); print $1; print $2}' <<< "$logs_help")
+# Derive the short and long forms of each flag from the installed parser.
+flags() {
+  bash "$tmp/hb" "$@" --help | awk '/^  -/ { sub(/,/, "", $1); print $1; print $2 }'
+}
+
+targets=$(bash "$tmp/hb" builder logs --help | sed -n 's/.*possible values: \([^]]*\)].*/\1/p' | tr -d ' ' | tr , '\n')
+log_flags=$(flags builder logs)
+top_flags=$(flags | sort)
 groups=$(commands)
-[ -n "$groups" ] && [ -n "$targets" ] && [ -n "$flags" ] || exit 1
+[ -n "$groups" ] && [ -n "$targets" ] && [ -n "$log_flags" ] && [ -n "$top_flags" ] || exit 1
 
 # Compare complete lists, so adding or removing a command requires matching completions.
 check_choices() {
@@ -65,7 +70,7 @@ for shell in bash zsh fish; do
   diff -u <(printf '%s\n' "$groups" help | sort) <(sort <<< "$top_commands")
   # Fish lists options only after a dash. The zsh stub also lists commands.
   options=$("${shell}_candidates" - | grep '^-' | sort)
-  diff -u <(printf '%s\n' --help -h | sort) <(printf '%s\n' "$options")
+  diff -u <(echo "$top_flags") <(echo "$options")
   check_choices "$groups" help ''
   for group in $groups; do
     names=$(commands "$group")
@@ -75,7 +80,7 @@ for shell in bash zsh fish; do
   check_choices "$targets" builder logs ''
   check_choices "$targets" builder logs -n 5 ''
   check_choices "$targets" builder logs --follow --lines 5 ''
-  check_choices "$flags" builder logs -
+  check_choices "$log_flags" builder logs -
   check_choices '' builder logs -n ''
   check_choices '' builder ssh help ''
   check_choices '' builder status ''

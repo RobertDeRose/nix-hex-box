@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# Exercise the shipped CLI without accessing a live machine or Nix daemon.
+# Exercise the Nix-built CLI with a simulated machine and remote store.
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-bash scripts/build-hb.sh scripts/hb.sh "$tmp/hb"
+nix build --out-link "$tmp/hb" .#hb-parser
 
 export PATH="$tmp:$PATH" LOG="$tmp/commands"
 export HB_HOST_ALIAS=alternate HB_SSH_CONFIG="$tmp/ssh_config" HB_CONTAINER_NAME=custom
@@ -81,7 +81,9 @@ chmod +x "$tmp/status" "$tmp/container" "$tmp/nix" "$tmp/ssh"
 hb() { bash "$tmp/hb" "$@"; }
 
 digest=$(sha256sum < scripts/hb.sh)
-[ "$(hb --version)" = "hb source-${digest:0:12}" ]
+for flag in -V --version; do
+  [ "$(hb "$flag")" = "hb source-${digest:0:12}" ]
+done
 ssh_help=$(hb builder help ssh)
 grep -Fq 'hb builder ssh' <<< "$ssh_help"
 for flag in -h --help -help; do

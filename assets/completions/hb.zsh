@@ -10,7 +10,7 @@ builder_log_options=('-f' '--follow' '-n' '--lines' '-h' '--help')
 doctor_help_commands=('runtime' 'dns' 'host')
 
 local -a help_topics=(builder doctor)
-top_commands=("${help_topics[@]}" help --help -h)
+top_commands=("${help_topics[@]}" help --help -h --version -V)
 builder_commands=("${builder_help_commands[@]}" help)
 doctor_commands=("${doctor_help_commands[@]}" help)
 

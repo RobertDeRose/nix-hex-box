@@ -4,7 +4,6 @@ experimental = true
 env_shell_expand = true
 
 [tools]
-argc = "latest"
 actionlint = "latest"
 hadolint = "latest"
 hk = { version = "2.7.0", arch = "aarch64" }
