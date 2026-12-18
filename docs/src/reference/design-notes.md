@@ -32,8 +32,9 @@ however you like.
 ## Limits
 
 - The builder only builds `aarch64-linux`.
-- `hb builder repair` can start Apple's `container` service. Only the
-  operator should restart it because that affects other workloads.
+- Starting the builder requests service startup if Apple's `container`
+  service fails its status check. Only the operator should restart that
+  service because a restart affects other workloads.
 - On M1 and M2 Macs, NixOS VM tests run in software emulation, because those
   chips can't run virtual machines inside virtual machines.
 - The default image comes from GitHub's container registry, so the first start
@@ -46,7 +47,7 @@ however you like.
 ## Working on HexBox
 
 Edit `scripts/hb.sh` and run `mise run hb:build`. This runs `argc --argc-build`
-and `shfmt -i 2 -s -ci -sr`. Verify with `mise exec -- bash scripts/build-hb.sh --check`.
+and `shfmt` with the repository’s EditorConfig settings. Verify with `mise exec -- bash scripts/build-hb.sh --check`.
 The generated help comes from the command annotations. The CLI ships with
 the module and has no separate release number, so `hb --version` reports
 `hb unversioned`. Use the HexBox revision in your flake lock to identify it.

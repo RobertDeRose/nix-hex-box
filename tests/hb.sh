@@ -8,10 +8,23 @@ trap 'rm -rf "$tmp"' EXIT
 export PATH="$tmp:$PATH" LOG="$tmp/commands"
 export HB_HOST_ALIAS=alternate HB_SSH_CONFIG="$tmp/ssh_config" HB_CONTAINER_NAME=custom
 export HB_PROBE_SSH_CONFIG="$tmp/probe_config"
-export HB_CONTAINER_BIN="$tmp/container" HB_CONTAINER_TIMEOUT=timeout HB_MACHINE_STATUS="$tmp/status"
+export HB_CONTAINER_BIN="$tmp/container" HB_TIMEOUT_BIN=timeout HB_MACHINE_STATUS="$tmp/status"
+export HB_RUNTIME_LIB="$PWD/scripts/runtime.sh" HB_SSH_BIN="$tmp/ssh" HB_LOGIN_PROBE="$tmp/login"
+export HB_IDLE_LOG=/var/log/custom-idle.log
 export HB_REMOTE_STORE=ssh-ng://alternate HB_EXPOSE_HOST_CONTAINER_INTERNAL=false
-export HB_START_SCRIPT=/usr/bin/true HB_RESET_SCRIPT=/usr/bin/false HB_READINESS_SCRIPT=/usr/bin/true
-export HB_RECONCILE_HOST_CONTAINER_INTERNAL=/usr/bin/false HB_READINESS_LOG="$tmp/readiness"
+export HB_START_SCRIPT="$tmp/startup" HB_RESET_SCRIPT="$tmp/reset" HB_READINESS_SCRIPT="$tmp/readiness"
+export HB_RECONCILE_HOST_CONTAINER_INTERNAL=/usr/bin/false HB_READINESS_LOG="$tmp/readiness.log"
+cat > "$tmp/login" << 'EOF'
+#!/bin/sh
+exec /usr/bin/ssh -F "$HB_PROBE_SSH_CONFIG" -o ConnectTimeout=2 "$HB_HOST_ALIAS" true
+EOF
+cat > "$tmp/step" << 'EOF'
+#!/bin/sh
+echo "${0##*/}" >> "$LOG"
+if [ "${0##*/}" = readiness ]; then exit "${LOGIN_RESULT:-0}"; fi
+EOF
+chmod +x "$tmp/step" "$tmp/login"
+for step in reset readiness startup; do ln -s step "$tmp/$step"; done
 cat > "$tmp/status" << 'EOF'
 #!/bin/sh
 echo status >> "$LOG"
@@ -23,7 +36,9 @@ cat > "$tmp/container" << 'EOF'
 echo "$*" >> "$LOG"
 case "$*" in
   *host.container.internal*) exit 1 ;;
-  *google.com*) exit "${BLOCK_GOOGLE:-0}" ;;
+  *google.com*)
+    if [ -f "$LOG.first" ]; then rm "$LOG.first"; exit 1; fi
+    exit "${BLOCK_GOOGLE:-0}" ;;
 esac
 EOF
 cat > "$tmp/nix" << 'EOF'
@@ -35,8 +50,9 @@ case "$1" in
       [ "$2" = --builders ] && [ -z "$3" ] || exit 13
       case "$*" in *'--option substitute false'*'--expr'*'nonce = '* ) exit "${BUILD_RESULT:-0}" ;; *) exit 14 ;; esac
     fi
-    [ "$2" = --store ] && [ "$3" = ssh-ng://alternate ] &&
-      [ "$4" = --builders ] && [ -z "$5" ] || exit 11
+    case " $* " in *" --store ssh-ng://alternate "*) ;; *) exit 11 ;; esac
+    while [ "$#" -gt 0 ] && [ "$1" != --builders ]; do shift; done
+    [ "$#" -ge 2 ] && [ -z "$2" ] || exit 11
     exit "${BUILD_RESULT:-0}" ;;
   store)
     echo "store options ${NIX_SSHOPTS:-}" >> "$LOG"
@@ -49,6 +65,10 @@ cat > "$tmp/ssh" << 'EOF'
 #!/bin/sh
 echo "ssh $*" >> "$LOG"
 [ "$1" = -F ] && [ "$2" = "$HB_SSH_CONFIG" ] && [ "$3" = alternate ] || exit 12
+case "${4:-}" in
+  "nix build "*) ;;
+  *) exit 0 ;;
+esac
 # Run the command as the guest shell would, using the fake nix below.
 export IN_GUEST=1
 exec /bin/sh -c "$4"
@@ -76,6 +96,25 @@ grep -Fxq 'machine logs --boot -n 6 --follow custom' "$LOG"
 hb builder logs boot
 grep -Fxq 'machine logs --boot -n 100 custom' "$LOG"
 
+printf 'earlier\nready\n' > "$HB_READINESS_LOG"
+[ "$(hb builder logs readiness -n 1)" = ready ]
+hb builder logs idle --follow -n 4
+hb builder gc
+hb builder ssh df -h
+hb builder inspect > "$tmp/output"
+grep -Fq "alternate tail -n 4 -f $HB_IDLE_LOG" "$LOG"
+grep -Fq 'alternate nix-collect-garbage -d' "$LOG"
+grep -Fq 'alternate df -h' "$LOG"
+grep -Fxq 'machine inspect custom' "$LOG"
+: > "$LOG"
+hb builder reset > "$tmp/output"
+[ "$(head -n 2 "$LOG")" = "$(printf 'reset\nreadiness')" ]
+if LOGIN_RESULT=1 hb builder reset > "$tmp/output"; then exit 1; fi
+: > "$LOG"
+touch "$LOG.first"
+hb doctor dns > "$tmp/output"
+[ "$(grep -c 'TCP:google.com' "$LOG")" -eq 2 ]
+grep -Fxq 'system start --enable-kernel-install' "$LOG"
 hb doctor > "$tmp/output"
 grep -q 'Host check skipped' "$tmp/output"
 if hb doctor host > "$tmp/output" 2>&1; then exit 1; fi
@@ -97,10 +136,15 @@ hb builder > "$tmp/output"
 HB_REMOTE_STORE=ssh://alternate hb builder status > "$tmp/output"
 grep -q 'ssh handshake.*starting' "$tmp/output"
 grep -q 'remote store.*reachable' "$tmp/output"
-if grep -qx start "$LOG"; then exit 1; fi
-[ "$(grep -cx probe "$LOG")" -eq 6 ]
+if grep -Eq '^(start|startup)$' "$LOG"; then exit 1; fi
+[ "$(grep -cx probe "$LOG")" -ge 2 ]
 [ "$(grep -Fxc "store options -F $HB_PROBE_SSH_CONFIG" "$LOG")" -eq 2 ]
 
+: > "$LOG"
+if LOGIN_RESULT=1 hb builder repair > "$tmp/output"; then exit 1; fi
+[ "$(grep -cx readiness "$LOG")" -eq 1 ]
+[ "$(grep -cx startup "$LOG")" -eq 1 ]
+if grep -q '^nix store' "$LOG"; then exit 1; fi
 : > "$LOG"
 hb builder repair > "$tmp/output"
 grep -Fxq "store options -F $HB_PROBE_SSH_CONFIG" "$LOG"
@@ -121,6 +165,21 @@ else
 fi
 grep -q 'Remote store check timed out' "$tmp/output"
 
+# Simulate the two possible deadline exits without a minute-long test.
+cat > "$tmp/deadline" << 'EOF'
+#!/bin/sh
+[ "$1 $2 $3" = '-k 1 60' ] || exit 10
+exit "$DEADLINE"
+EOF
+chmod +x "$tmp/deadline"
+for code in 124 137; do
+  if DEADLINE=$code HB_TIMEOUT_BIN="$tmp/deadline" hb builder test > "$tmp/output" 2>&1; then
+    exit 1
+  else
+    [ "$?" -eq 124 ]
+  fi
+  grep -q 'timed out after 60s' "$tmp/output"
+done
 export NIX_CONFIG='builders = ssh-ng://other aarch64-linux'
 hb builder test
 if BUILD_RESULT=7 hb builder test; then exit 1; else [ "$?" -eq 7 ]; fi
@@ -136,14 +195,4 @@ hb builder test
 if BUILD_RESULT=8 hb builder test; then exit 1; else [ "$?" -eq 8 ]; fi
 [ "$(grep 'nonce = ' "$LOG" | sort -u | wc -l)" -eq 2 ]
 
-# A check budget includes both a long interval and a stuck child process.
-for probe in "false" "sleep 8"; do
-  start=$SECONDS
-  if timeout -k 1 1 bash scripts/wait-for.sh 8 bash -c "$probe"; then
-    exit 1
-  else
-    [ "$?" -eq 124 ]
-  fi
-  [ $((SECONDS - start)) -lt 6 ]
-done
 echo 'hb CLI tests passed'

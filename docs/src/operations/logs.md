@@ -31,7 +31,8 @@ or reset. Each wait can include several login attempts. The log lives at
 writes whether anyone is connected and how long it has been idle. Read it if
 the builder shuts down too soon, or never does. It lives inside the machine,
 so reading it starts the machine. Following it holds an SSH connection open
-and can prevent idle shutdown.
+and can prevent idle shutdown. With `idleShutdown.enable = false`, the watchdog
+does not run. The log may be missing or left over from an earlier boot.
 
 ## The builder's Nix daemon
 

@@ -41,4 +41,14 @@ login_probe=/usr/bin/true bash -eu scripts/readiness.sh
 grep -q 'SSH is ready on alternate' "$readiness_log"
 if login_probe=/usr/bin/false bash -eu scripts/readiness.sh; then exit 1; fi
 grep -q 'timed out waiting' "$readiness_log"
+# A check budget includes both a long interval and a stuck child process.
+for probe in "false" "sleep 8"; do
+  start=$SECONDS
+  if timeout -k 1 1 bash scripts/wait-for.sh 8 bash -c "$probe"; then
+    exit 1
+  else
+    [ "$?" -eq 124 ]
+  fi
+  [ $((SECONDS - start)) -lt 6 ]
+done
 echo 'host script tests passed'

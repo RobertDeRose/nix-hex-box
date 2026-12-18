@@ -1,25 +1,24 @@
 #!/usr/bin/env bash
-# shellcheck shell=bash disable=SC2016,SC2034,SC2154
+# HexBox CLI source. The module supplies HB_* settings to the generated
+# assets/hb.sh. Help and completion discovery require no installed builder.
 set -eo pipefail
 
 # @describe Helper CLI for nix-hex-box container-builder operations
 # @version unversioned
 # @meta binname hb
 
-hb_env_loaded=0
-
-# Load the HB_* settings exported by the module wrapper once; abort if any is unset.
+# Load the module's bindings only when a command needs them.
+# Globals:
+#   HB_* supplies the SSH, machine, runtime, log and lifecycle paths below.
+# Returns:
+#   Exits if any required binding is absent.
 hb_init() {
-  if [ "$hb_env_loaded" -eq 1 ]; then
-    return
-  fi
-
   host_alias=${HB_HOST_ALIAS:?}
   ssh_config=${HB_SSH_CONFIG:?}
   probe_ssh_config=${HB_PROBE_SSH_CONFIG:?}
   container_bin=${HB_CONTAINER_BIN:?}
-  container_timeout=${HB_CONTAINER_TIMEOUT:?}
-  container_name=${HB_CONTAINER_NAME:?}
+  timeout_bin=${HB_TIMEOUT_BIN:?}
+  machine_name=${HB_CONTAINER_NAME:?}
   reconcile_host_container_internal=${HB_RECONCILE_HOST_CONTAINER_INTERNAL:?}
   readiness_log=${HB_READINESS_LOG:?}
   remote_store=${HB_REMOTE_STORE:?}
@@ -28,14 +27,12 @@ hb_init() {
   reset_script=${HB_RESET_SCRIPT:?}
   readiness_script=${HB_READINESS_SCRIPT:?}
   expose_host_container_internal=${HB_EXPOSE_HOST_CONTAINER_INTERNAL:?}
-  hb_env_loaded=1
+  ssh_bin=${HB_SSH_BIN:?}
+  idle_log=${HB_IDLE_LOG:?}
+  login_probe=${HB_LOGIN_PROBE:?}
+  # shellcheck source=/dev/null
+  source "${HB_RUNTIME_LIB:?}"
 }
-
-if [ "$#" -eq 1 ]; then
-  case "$1" in
-    builder) set -- builder status ;;
-  esac
-fi
 
 # Only a lone help flag belongs to hb. Pass flags such as "df -h" to SSH.
 if [ "${1:-}" = builder ] && [ "${2:-}" = ssh ] && [ "$#" -eq 3 ]; then
@@ -70,21 +67,19 @@ print_state_row() {
   printf '%-18s %s %s\n' "$1" "$(status_icon "$2")" "$3"
 }
 
-recover_container_system() {
-  "$container_timeout" 60 "$container_bin" system start --enable-kernel-install
-}
-
-# Attempt runtime startup only if the status probe fails.
+# Request startup only after a failed runtime check.
+# Outputs:
+#   Runtime health and any recovery outcome.
 # Returns:
 #   1 if recovery failed.
 doctor_runtime_impl() {
-  if status_system > /dev/null; then
+  if runtime_status; then
     print_mark ok 'Apple container runtime is healthy'
     return 0
   fi
 
   print_mark fail 'Apple container runtime is unhealthy; attempting recovery'
-  if recover_container_system; then
+  if runtime_start; then
     print_mark ok 'Apple container runtime recovery succeeded'
     return 0
   fi
@@ -93,22 +88,24 @@ doctor_runtime_impl() {
   return 1
 }
 
-status_system() {
-  "$container_timeout" 15 "$container_bin" system status --format json 2> /dev/null || return 1
-}
-
 inspect_container() {
-  "$container_timeout" 15 "$container_bin" machine inspect "$container_name" 2> /dev/null || return 1
+  "$timeout_bin" 15 "$container_bin" machine inspect "$machine_name"
 }
 
+# Use the probe config so Nix cannot start a guest or apply pending changes.
+# Globals:
+#   probe_ssh_config, remote_store
+# Arguments:
+#   Maximum number of ping attempts.
+# Returns:
+#   The retry helper's status.
 status_remote_store() {
-  # Nix launches its own SSH client. The normal proxy can apply a pending update.
   NIX_SSHOPTS="-F $probe_ssh_config" status_with_retries "$1" nix store ping --store "$remote_store"
 }
 
 # Retry quick failures one second apart, stopping on the first timeout.
 # Globals:
-#   container_timeout
+#   timeout_bin
 # Arguments:
 #   Attempt count followed by a command and its arguments.
 # Returns:
@@ -118,7 +115,7 @@ status_with_retries() {
   shift
 
   while [ "$remaining" -gt 0 ]; do
-    if "$container_timeout" -k 1 5 "$@" > /dev/null 2>&1; then
+    if "$timeout_bin" -k 1 5 "$@" > /dev/null 2>&1; then
       return 0
     else
       case $? in
@@ -135,6 +132,8 @@ status_with_retries() {
 }
 
 # Report each external TCP check independently of store health.
+# Outputs:
+#   One result per domain.
 # Returns:
 #   1 if any target is unreachable.
 probe_common_external_domains() {
@@ -157,77 +156,69 @@ probe_common_external_domains() {
   fi
 }
 
-# @cmd Builder operations
+# Show a diagnostic result without conflating quick failures with timeouts.
+# Arguments:
+#   Label, success text and probe command with its arguments.
+# Returns:
+#   Nonzero when the row warrants a repair suggestion.
+probe_row() {
+  local label=$1 success=$2
+  shift 2
+  if "$@"; then
+    print_state_row "$label" ok "$success"
+    return 0
+  elif [ "$?" -eq 124 ]; then
+    print_state_row "$label" fail 'timed out'
+  else
+    print_state_row "$label" pending starting
+  fi
+  return 1
+}
+
+# @cmd Builder operations (defaults to status)
 builder() {
   builder::status
 }
 
+# Observe without starting the guest. The rows report health. A completed
+# summary returns success even when a probe fails.
 # @cmd Show builder status summary
 builder::status() {
   hb_init
-  local system_kind=fail
-  local system_text='not running'
-  local machine_kind=fail
-  local machine_text
-  local ssh_kind=skip
-  local ssh_text='not checked'
-  local remote_kind=skip
-  local remote_text='not checked'
-
-  if status_system > /dev/null; then
-    system_kind=ok
-    system_text=running
-  fi
-
-  machine_text=$("$machine_status" 2> /dev/null) || machine_text=unknown
-  case "$machine_text" in
-    running) machine_kind=ok ;;
-    stopped) machine_kind=pending ;;
-  esac
-
-  if [ "$machine_text" = running ]; then
-    if status_with_retries 3 /usr/bin/ssh -F "$probe_ssh_config" -o ConnectTimeout=2 "$host_alias" true; then
-      ssh_kind=ok
-      ssh_text=ready
-    elif [ "$?" -eq 124 ]; then
-      ssh_kind=fail
-      ssh_text='timed out'
-    else
-      ssh_kind=pending
-      ssh_text=starting
-    fi
-
-    if status_remote_store 3; then
-      remote_kind=ok
-      remote_text=reachable
-    elif [ "$?" -eq 124 ]; then
-      remote_kind=fail
-      remote_text='timed out'
-    else
-      remote_kind=pending
-      remote_text=starting
-    fi
-  fi
-
+  local state needs_repair=0
   print_heading '🔨' 'Builder status'
-  print_state_row 'container system' "$system_kind" "$system_text"
-  print_state_row 'builder machine' "$machine_kind" "$machine_text"
-  print_state_row 'ssh handshake' "$ssh_kind" "$ssh_text"
-  print_state_row 'remote store' "$remote_kind" "$remote_text"
-
-  if [ "$system_kind" = ok ] && [ "$machine_text" = stopped ]; then
-    return 0
+  if runtime_status; then
+    print_state_row 'container system' ok running
+  else
+    print_state_row 'container system' fail 'not running'
+    needs_repair=1
   fi
-  if [ "$system_kind" != ok ] || [ "$ssh_kind" != ok ] || [ "$remote_kind" != ok ]; then
+  state=$("$machine_status" 2> /dev/null) || state=unknown
+  case "$state" in
+    running) print_state_row 'builder machine' ok "$state" ;;
+    stopped) print_state_row 'builder machine' pending "$state" ;;
+    *)
+      print_state_row 'builder machine' fail "$state"
+      needs_repair=1
+      ;;
+  esac
+  if [ "$state" = running ]; then
+    probe_row 'ssh handshake' ready status_with_retries 3 "$login_probe" || needs_repair=1
+    probe_row 'remote store' reachable status_remote_store 3 || needs_repair=1
+  else
+    print_state_row 'ssh handshake' skip 'not checked'
+    print_state_row 'remote store' skip 'not checked'
+  fi
+  if [ "$needs_repair" = 1 ]; then
     print_mark info 'Run hb builder repair to recover the builder.'
   fi
 }
 
 # Stream a guest, host or boot log using the target's native reader.
+# Globals:
+#   ssh_bin, ssh_config, host_alias, idle_log, readiness_log, container_bin, machine_name
 # Arguments:
 #   Target, follow flag (0 or 1), and validated line count.
-# Globals:
-#   ssh_config, host_alias, readiness_log, container_bin, container_name
 show_logs() {
   local target="$1"
   local follow="$2"
@@ -237,9 +228,9 @@ show_logs() {
   case "$target" in
     idle)
       if [ "$follow" -eq 1 ]; then
-        exec /usr/bin/ssh -F "$ssh_config" "$host_alias" "tail -n $lines -f /var/log/hexbox-idle.log"
+        exec "$ssh_bin" -F "$ssh_config" "$host_alias" "tail -n $lines -f $idle_log"
       else
-        exec /usr/bin/ssh -F "$ssh_config" "$host_alias" "tail -n $lines /var/log/hexbox-idle.log"
+        exec "$ssh_bin" -F "$ssh_config" "$host_alias" "tail -n $lines $idle_log"
       fi
       ;;
     readiness) logfile="$readiness_log" ;;
@@ -248,11 +239,7 @@ show_logs() {
       if [ "$follow" -eq 1 ]; then
         args+=(--follow)
       fi
-      exec "$container_bin" "${args[@]}" "$container_name"
-      ;;
-    *)
-      print_error "Unknown log target: $target"
-      exit 2
+      exec "$container_bin" "${args[@]}" "$machine_name"
       ;;
   esac
 
@@ -264,7 +251,6 @@ show_logs() {
   if [ "$follow" -eq 1 ]; then
     exec /usr/bin/tail -n "$lines" -f "$logfile"
   else
-    print_heading '📜' "Builder logs: $target"
     exec /usr/bin/tail -n "$lines" "$logfile"
   fi
 }
@@ -284,12 +270,12 @@ builder::logs() {
       ;;
   esac
 
-  show_logs "$argc_target" "${argc_follow:-0}" "$lines"
+  show_logs "${argc_target:?}" "${argc_follow:-0}" "$lines"
 }
 
 # Build a fresh output directly in the configured remote store.
 # Globals:
-#   remote_store, ssh_config, host_alias
+#   remote_store, ssh_bin, ssh_config, host_alias, timeout_bin
 # Returns:
 #   Nix's status, or 124 on timeout.
 run_remote_build_smoke() {
@@ -298,6 +284,7 @@ run_remote_build_smoke() {
   local status
   local -a build_args
 
+  # shellcheck disable=SC2016 # Nix supplies the output path in the build shell.
   expr='
     derivation {
       name = "hexbox-builder-smoke";
@@ -316,9 +303,10 @@ run_remote_build_smoke() {
   if [[ $remote_store == ssh://* ]]; then
     # Legacy stores cannot evaluate --expr. Share one deadline between the
     # protocol check and the guest build, passing the expression over stdin.
+    # shellcheck disable=SC2016 # The caller and guest expand different arguments.
     build_args=(
       "$BASH" -ec 'nix store ping --store "$1" </dev/null; shift; exec "$@"'
-      hb "$remote_store" ssh -F "$ssh_config" "$host_alias"
+      hb "$remote_store" "$ssh_bin" -F "$ssh_config" "$host_alias"
       'nix build --builders "" --no-link --option substitute false --impure --expr "$(cat)"'
     )
   else
@@ -327,39 +315,13 @@ run_remote_build_smoke() {
   fi
 
   # Bound the entire Nix process group, including a stalled SSH proxy.
-  if /usr/bin/perl -e '
-    my $timeout = shift @ARGV;
-    my $pid = fork();
-    die "failed to fork: $!\n" unless defined $pid;
-    if ($pid == 0) {
-      setpgrp(0, 0);
-      exec @ARGV or die "failed to exec @ARGV: $!\n";
-    }
-    sub terminate_child {
-      my ($signal, $exit_status) = @_;
-      kill $signal, -$pid;
-      select undef, undef, undef, 1;
-      kill "KILL", -$pid;
-      waitpid($pid, 0);
-      exit $exit_status;
-    }
-    local $SIG{ALRM} = sub { terminate_child("TERM", 124) };
-    local $SIG{INT} = sub { terminate_child("INT", 130) };
-    local $SIG{TERM} = sub { terminate_child("TERM", 143) };
-    local $SIG{HUP} = sub { terminate_child("HUP", 129) };
-    alarm $timeout;
-    waitpid($pid, 0);
-    my $status = $?;
-    alarm 0;
-    exit 128 + ($status & 127) if $status & 127;
-    exit $status >> 8;
-  ' "$smoke_timeout_seconds" "${build_args[@]}" <<< "$expr"; then
+  if "$timeout_bin" -k 1 "$smoke_timeout_seconds" "${build_args[@]}" <<< "$expr"; then
     return 0
   else
     status=$?
   fi
 
-  if [ "$status" -eq 124 ]; then
+  if [ "$status" -eq 124 ] || [ "$status" -eq 137 ]; then
     print_error "Remote build smoke test timed out after ${smoke_timeout_seconds}s"
     return 124
   fi
@@ -373,6 +335,7 @@ builder::test() {
   run_remote_build_smoke
 }
 
+# Print optional recovery advice and exit with status 1.
 repair_failed() {
   local next_step="${1:-Check hb builder logs boot and hb builder logs readiness before resetting the builder.}"
 
@@ -380,16 +343,11 @@ repair_failed() {
   exit 1
 }
 
+# Run one lifecycle request and one bounded readiness check. External
+# connectivity is advisory. Failed startup, login or store access exits 1.
 # @cmd Verify builder health and recover runtime if needed
 builder::repair() {
   hb_init
-  local readiness_attempt=1
-  local readiness_ok=0
-
-  if ! doctor_runtime_impl; then
-    repair_failed 'Run hb doctor runtime to recover the Apple container runtime.'
-  fi
-
   if ! "$start_script"; then
     repair_failed 'Check the startup error above before retrying. Reset deletes the guest store.'
   fi
@@ -402,20 +360,7 @@ builder::repair() {
   fi
   print_mark ok 'Builder machine running'
 
-  while [ "$readiness_attempt" -le 3 ]; do
-    if "$readiness_script" > /dev/null 2>&1; then
-      readiness_ok=1
-      break
-    fi
-
-    readiness_attempt=$((readiness_attempt + 1))
-    if [ "$readiness_attempt" -le 3 ]; then
-      "$start_script" > /dev/null 2>&1 || true
-      /bin/sleep 2
-    fi
-  done
-
-  if [ "$readiness_ok" -eq 1 ]; then
+  if "$readiness_script"; then
     print_mark ok 'SSH handshake succeeded'
   else
     print_mark fail 'SSH handshake failed'
@@ -450,7 +395,7 @@ builder::reset() {
 # @cmd Run nix garbage collection inside the builder
 builder::gc() {
   hb_init
-  exec /usr/bin/ssh -F "$ssh_config" "$host_alias" 'nix-collect-garbage -d'
+  exec "$ssh_bin" -F "$ssh_config" "$host_alias" 'nix-collect-garbage -d'
 }
 
 # @cmd Show raw container machine inspection data
@@ -464,12 +409,11 @@ builder::inspect() {
 # @arg args~
 builder::ssh() {
   hb_init
-  exec /usr/bin/ssh -F "$ssh_config" "$host_alias" "$@"
+  exec "$ssh_bin" -F "$ssh_config" "$host_alias" "$@"
 }
 
-# @cmd Run runtime and connectivity diagnostics
+# @cmd Run all diagnostics by default, or select a single check
 doctor() {
-  hb_init
   doctor::runtime
   printf '\n'
   doctor::dns
@@ -481,17 +425,19 @@ doctor() {
   fi
 }
 
+# Resolve a hostname inside the selected machine. Return the lookup status.
 probe_container_dns_name() {
   local host="$1"
 
-  "$container_timeout" 10 "$container_bin" machine run --root -i -n "$container_name" getent hosts "$host" < /dev/null > /dev/null 2>&1
+  machine_run 10 getent hosts "$host" < /dev/null > /dev/null 2>&1
 }
 
+# Check a host and port from the guest, bounding both connect and exec time.
 probe_container_tcp_target() {
   local host="$1"
   local port="$2"
 
-  "$container_timeout" 10 "$container_bin" machine run --root -i -n "$container_name" socat - "TCP:$host:$port,connect-timeout=5" < /dev/null > /dev/null 2>&1
+  machine_run 10 socat - "TCP:$host:$port,connect-timeout=5" < /dev/null > /dev/null 2>&1
 }
 
 # @cmd Check and recover Apple container runtime
@@ -525,7 +471,7 @@ doctor::dns() {
   fi
 
   print_mark fail 'Builder external reachability failed. Requesting runtime start and retrying.'
-  if ! recover_container_system > /dev/null; then
+  if ! runtime_start > /dev/null; then
     exit 1
   fi
 
@@ -580,9 +526,14 @@ doctor::host() {
   fi
 }
 
-if [ "$#" -eq 1 ] && [ "$1" = doctor ]; then
-  doctor
-  exit $?
+# argc treats groups as help topics. Both groups have a useful default.
+if [ "$#" -eq 1 ]; then
+  case "$1" in
+    builder | doctor)
+      "$1"
+      exit $?
+      ;;
+  esac
 fi
 
 # ARGC-BUILD {
@@ -614,8 +565,8 @@ Helper CLI for nix-hex-box container-builder operations
 USAGE: hb <COMMAND>
 
 COMMANDS:
-  builder  Builder operations
-  doctor   Run runtime and connectivity diagnostics
+  builder  Builder operations (defaults to status)
+  doctor   Run all diagnostics by default, or select a single check
 EOF
   exit
 }
@@ -685,7 +636,7 @@ _argc_parse() {
 
 _argc_usage_builder() {
   cat <<- 'EOF'
-Builder operations
+Builder operations (defaults to status)
 
 USAGE: hb builder <COMMAND>
 
@@ -1179,7 +1130,7 @@ _argc_parse_builder_ssh() {
 
 _argc_usage_doctor() {
   cat <<- 'EOF'
-Run runtime and connectivity diagnostics
+Run all diagnostics by default, or select a single check
 
 USAGE: hb doctor <COMMAND>
 

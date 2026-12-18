@@ -28,7 +28,8 @@ local linters = new Mapping<String, Step> {
   ["newlines"] = Builtins.newlines
   ["nixfmt"] = Builtins.nix_fmt
   ["pkl_format"] = Builtins.pkl_format
-  ["shellcheck"] = Builtins.shellcheck
+  // Check the source. CI regenerates the full parser and compares every byte.
+  ["shellcheck"] = (Builtins.shellcheck) { exclude = List("assets/hb.sh") }
   ["shfmt"] = Builtins.shfmt
   ["tombi_format"] = Builtins.tombi_format
   ["tombi"] = (Builtins.tombi) { exclude = List("mise.toml") }

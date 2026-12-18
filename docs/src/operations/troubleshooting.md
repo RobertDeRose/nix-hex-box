@@ -68,8 +68,8 @@ the [custom image requirements](../getting-started/configuration.md#custom-image
 
 ## Apple's `container` service is stuck
 
-`hb doctor runtime` and `hb builder repair` check service status. If it
-fails, they request `container system start --enable-kernel-install`. A healthy
+Ordinary builder startup, including a build over SSH, checks service status.
+So do `hb doctor runtime` and `hb builder repair`. A failed check requests `container system start --enable-kernel-install`. A healthy
 status skips that request. If the service is still stuck, stop it and start
 it again when other workloads can be interrupted.
 

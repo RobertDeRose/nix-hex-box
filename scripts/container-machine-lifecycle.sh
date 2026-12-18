@@ -11,6 +11,8 @@
 
 # shellcheck source=/dev/null
 source "${guest_layout:?}"
+# shellcheck source=/dev/null
+source "${runtime_lib:?}"
 : "${host_key_path:?}" "${guest_host_key:?}" "${disk_marker:?}" "${setup_pending:?}" "${active_marker:?}"
 
 # Stop the verified backing container and wait for the machine to stop.
@@ -49,7 +51,7 @@ stop_machine() {
 boot_machine() {
   local attempt output
   for ((attempt = 1; attempt <= 3; attempt++)); do
-    if output=$("$timeout_bin" 60 "$container_bin" machine run --root -i -n "$machine_name" true < /dev/null 2>&1); then
+    if output=$(machine_run 60 true < /dev/null 2>&1); then
       return 0
     fi
     if [ "$attempt" -lt 3 ]; then
@@ -120,7 +122,7 @@ create_machine() {
 # Arguments:
 #   Positional parameters for the script on stdin.
 guest_script() {
-  "$timeout_bin" 60 "$container_bin" machine run --root -i -n "$machine_name" /bin/sh -s "$@"
+  machine_run 60 /bin/sh -s "$@"
 }
 
 # Check the applied policy against the current Linux boot ID.
@@ -194,7 +196,7 @@ verify_disk() {
     expected="$expected $machine_name-host"
   fi
   instance=$("$machine_status" --instance) || return 1
-  if actual=$("$timeout_bin" 60 "$container_bin" exec --user 0:0 "$instance" \
+  if actual=$(machine_exec "$instance" \
     /bin/cat "$path" < /dev/null) && [ "$actual" = "$expected" ]; then
     printf '%s\n' "$instance"
     return 0
@@ -217,7 +219,7 @@ new_disk_id() {
 #   Nonzero if the marker could not be written and verified.
 enroll_disk() {
   [[ $2 =~ ^[0-9a-f]{32}$ ]] || return 1
-  "$timeout_bin" 60 "$container_bin" exec --user 0:0 -i "$1" /bin/sh -s \
+  machine_exec -i "$1" /bin/sh -s \
     "$disk_marker" "$2" << 'GUEST'
 set -eu
 mkdir -p "${1%/*}"
@@ -381,9 +383,7 @@ reconcile_machine() {
   local state record phase generation disk_id enrollment
   record=$(read_record)
   read -r phase generation disk_id enrollment <<< "$record"
-  if ! "$timeout_bin" 5 "$container_bin" system status > /dev/null 2>&1; then
-    "$timeout_bin" 60 "$container_bin" system start --enable-kernel-install > /dev/null
-  fi
+  if ! runtime_status; then runtime_start > /dev/null; fi
   if ! state=$("$machine_status"); then
     sleep "${machine_inspection_retry_delay_seconds:-1}"
     if ! state=$("$machine_status"); then

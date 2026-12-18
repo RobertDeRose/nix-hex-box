@@ -129,6 +129,7 @@ let
     image_containerfile=${escapeShellArg image.containerfile}
     image_context=${escapeShellArg customImageBuildContext}
     guest_payload=${payloadScript}
+    runtime_lib=${../scripts/runtime.sh}
     guest_layout=${guestSources}/layout.sh
     host_key_path=${escapeShellArg hostKeyPath}
     bootstrap_version=${bootstrapVersion}
@@ -205,7 +206,12 @@ let
     export HB_SSH_CONFIG=${userSshConfig}
     export HB_PROBE_SSH_CONFIG=${probeSshConfig}
     export HB_CONTAINER_BIN=${escapeShellArg containerCommand}
-    export HB_CONTAINER_TIMEOUT=${escapeShellArg "${pkgs.coreutils}/bin/timeout"}
+    export HB_RUNTIME_LIB=${../scripts/runtime.sh}
+    export HB_LOGIN_PROBE=${loginProbe}
+    export HB_SSH_BIN=/usr/bin/ssh
+    source ${guestSources}/layout.sh
+    export HB_IDLE_LOG="$idle_log"
+    export HB_TIMEOUT_BIN=${escapeShellArg "${pkgs.coreutils}/bin/timeout"}
     export HB_CONTAINER_NAME=${escapeShellArg machineName}
     export HB_RECONCILE_HOST_CONTAINER_INTERNAL=${reconcileHostContainerInternalScript}
     export HB_READINESS_LOG=${escapeShellArg readinessLogPath}
@@ -391,7 +397,7 @@ in
     readiness.timeoutSeconds = mkOption {
       type = types.ints.positive;
       default = 60;
-      description = "Time budget for one SSH login check, including retries and sleeps. Reset runs one check and repair runs up to three. Machine starts and delays between checks are separate.";
+      description = "Time budget for SSH login after repair or reset starts the machine. Includes retries and sleeps.";
     };
 
     readiness.intervalSeconds = mkOption {

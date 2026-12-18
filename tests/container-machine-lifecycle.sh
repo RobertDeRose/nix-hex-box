@@ -15,6 +15,7 @@ new_fixture() {
   export workdir="$tmp/state" container_bin="$tmp/container" machine_status="$tmp/status"
   export machine_name=nix-builder machine_action=start image_tag=example/builder:latest
   export image_context="$tmp" image_containerfile="" guest_payload="$tmp/payload"
+  export runtime_lib="$root/scripts/runtime.sh"
   export guest_layout="$root/scripts/guest/layout.sh" host_key_path="$workdir/ssh_host_ed25519_key"
   export machine_create_cpus=4 machine_create_memory=8G machine_create_home_mount=none
   export machine_boot_retry_delay_seconds=0 bootstrap_version=enabled-300

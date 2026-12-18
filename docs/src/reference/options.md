@@ -42,7 +42,11 @@ for the difference between a Nix path and an absolute host string.
 
 ## How Nix uses the builder
 
-These end up in `nix.buildMachines`.
+The module enables `nix.distributedBuilds` and sets
+`nix.settings.builders-use-substitutes = true` for the host. This lets remote
+builders fetch available dependencies from their own caches.
+
+These settings populate HexBox’s entry in `nix.buildMachines`.
 
 | Option | Default | What it does |
 |---|---|---|
@@ -61,7 +65,7 @@ These end up in `nix.buildMachines`.
 | `sshUser` | `"builder"` | The user Nix logs in as inside the builder. |
 | `containerPort` | `22` | The SSH port inside the builder. |
 | `exposeHostContainerInternal` | `true` | Lets Apple containers reach your Mac at `host.container.internal`. |
-| `readiness.timeoutSeconds` | `60` | How long each SSH readiness check waits for a login to succeed. Reset runs one check. Repair runs up to three checks total. Start calls and delays between checks are separate. |
+| `readiness.timeoutSeconds` | `60` | Total SSH login budget for repair or reset, including retries and pauses. Machine startup is separate. |
 | `readiness.intervalSeconds` | `1` | How often they try. |
 
 ## Files

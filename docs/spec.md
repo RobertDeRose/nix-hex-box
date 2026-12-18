@@ -12,7 +12,7 @@ The module declares and manages:
 - helper scripts in `/Users/<username>/.local/state/hb`
 - an optional custom builder-image Containerfile
 - a persistent Apple `container machine`
-- readiness checks before considering startup successful
+- a TCP wait in the SSH proxy and a login readiness check in repair and reset
 - guest-side idle shutdown based on active SSH connections
 
 The default image is pulled from this repository's GitHub Container Registry
@@ -71,7 +71,7 @@ includes the repository, version, Containerfile content hash and
   not depend on a stable machine IP.
 - When invoked by macOS root, the proxy sudoes back to the runtime-owning user
   before running Apple `container`.
-- The guest SSH user is `builder`.
+- The guest SSH user is configurable with `sshUser` (default `builder`).
 - The remote `nix-daemon` is reached through a narrow passwordless sudo wrapper
   inside the guest.
 - Boot-time guest preparation ensures explicit `nixbld` membership and
@@ -82,13 +82,10 @@ includes the repository, version, Containerfile content hash and
   disconnect. When the count reaches or exceeds the configured timeout, the
   watchdog signals the guest's init (PID 1), which powers the machine off.
 - The SSH proxy waits up to 30 seconds for guest `sshd` to accept connections.
-  The full SSH-login readiness check, bounded by `readiness.timeoutSeconds`,
-  runs up to three times during repair and once during reset. Machine starts
-  and inter-check delays have separate budgets. Login and store checks in
-  status, repair and reset use `container exec` on a running instance.
-  Status cannot boot the guest or apply pending changes. Its login and store
-  probes each allow three attempts. A five-second timeout stops retries for
-  that probe. Repair's final store check has one five-second attempt.
+  Login and store checks use `container exec` on a running instance.
+  Status cannot boot the guest or apply pending changes. Repair and reset
+  each bound the complete SSH login check with `readiness.timeoutSeconds`.
+  See [diagnostic budgets](src/operations/verification.md).
 - `hb builder test` targets the configured store directly with `ssh-ng`.
   With `ssh` it checks the store and builds on the selected guest over SSH.
   Both paths bypass host scheduling and build a fresh derivation without substitution.
