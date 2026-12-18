@@ -1,5 +1,6 @@
 #!/bin/sh
-# Map the host account during the initial machine boot.
+# Apple machine creation supplies CONTAINER_USER, CONTAINER_UID and CONTAINER_GID.
+# Map that account on first boot, reusing any group with the requested GID.
 set -eu
 group_name=$(getent group | awk -F: -v gid="$CONTAINER_GID" '$3 == gid { print $1; exit }')
 if [ -z "$group_name" ]; then

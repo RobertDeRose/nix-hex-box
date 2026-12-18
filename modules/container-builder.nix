@@ -69,7 +69,6 @@ let
   ];
   readinessLogPath = "${workDir}/hexbox-readiness.log";
   machineName = cfg.containerName;
-  hasCustomImageContainerfile = cfg.imageContainerfile != null;
   # Guest setup changes restart the same disk. Include the scripts themselves
   # so changes to their behavior cannot leave an old watchdog installed.
   bootstrapVersion = builtins.hashString "sha256" (
@@ -81,8 +80,7 @@ let
     }
   );
   image = import ./builder-image.nix cfg;
-  customImageBuildContext =
-    if cfg.imageBuildContext != null then cfg.imageBuildContext else "${workDir}/builder-image/context";
+  customImageBuildContext = if image.context != null then image.context else pkgs.emptyDirectory;
   remoteStore = "${cfg.protocol}://${cfg.hostAlias}";
 
   reconcileHostContainerInternalScript = pkgs.writeShellScript "hexbox-reconcile-host-container-internal" ''
@@ -451,9 +449,9 @@ in
     };
 
     imageBuildContext = mkOption {
-      type = types.nullOr types.str;
+      type = types.nullOr types.path;
       default = null;
-      description = "Optional absolute host path to the build context for `imageContainerfile`. When null, use an empty generated context. Bump `nixVersion` after changing files in the context.";
+      description = "Build context for imageContainerfile. Nix directory paths track contents. For absolute host strings, bump nixVersion after edits. The reference recipe includes its scripts by default. Other recipes default to an empty context.";
     };
 
     cpus = mkOption {
@@ -573,10 +571,6 @@ in
         assertion = cfg.imageBuildContext == null || cfg.imageContainerfile != null;
         message = "`services.container-builder.imageBuildContext` requires `services.container-builder.imageContainerfile`.";
       }
-      {
-        assertion = cfg.imageBuildContext == null || lib.hasPrefix "/" cfg.imageBuildContext;
-        message = "`services.container-builder.imageBuildContext` must be an absolute host path string.";
-      }
     ];
 
     environment.systemPackages = optional cfg.cli.completions.enable completionPackage;
@@ -641,8 +635,8 @@ in
           exit 1
         fi
 
-        ${optionalString hasCustomImageContainerfile ''
-          "$tools/mkdir" -p "$workdir/builder-image/context"
+        ${optionalString image.isLocal ''
+          "$tools/mkdir" -p "$workdir/builder-image"
           publish 0644 ${escapeShellArg image.containerfile} "$workdir/builder-image/Containerfile"
         ''}
         publish 0644 /dev/null ${escapeShellArg readinessLogPath}

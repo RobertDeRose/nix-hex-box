@@ -77,25 +77,33 @@ services.container-builder.homeMount = "ro";  # read-only; "rw" allows writes
 By default, the builder runs an image published by this project:
 `ghcr.io/robertderose/nix-hex-box/hexbox-builder:latest`. It's Alpine Linux
 with OpenSSH, sudo, and Lix, and it's rebuilt weekly to pick up security
-fixes. If you'd rather pin a version, the image is also published under tags
-such as `alpine-3.22-lix-2.95.2-2`; set `nixVersion` to the tag you want.
+fixes. To pin an image, set `nixVersion` to a published tag. The project
+defines its release tag in [runtime-versions.nix](https://github.com/RobertDeRose/nix-hex-box/blob/main/modules/runtime-versions.nix).
+Switching from `latest` to a versioned tag changes the image identity, even if
+the tags currently point to the same image. See the reset warning below.
 
 To build your own image instead, point HexBox at a Containerfile:
 
 ```nix
 services.container-builder = {
   imageContainerfile = ./builder.Containerfile;
-  # Optional: a folder the build can COPY files from. It must be an absolute path.
-  imageBuildContext = "/Users/me/builder-image";
+  imageBuildContext = ./builder-image;  # Directory containing the COPY sources.
 };
 ```
 
 HexBox uses a separate local image tag derived from the Containerfile contents,
-context path, `imageRepository` and `nixVersion`. It reuses a matching local
-image or builds it before creating a machine. Moving an unchanged Containerfile
-keeps the same identity. After editing files that `COPY` reads from the context,
-change `nixVersion` to request a rebuild. Deleting a cached tag alone leaves
-a matching machine in place.
+build context, `imageRepository` and `nixVersion`. Moving an unchanged
+Containerfile keeps the same identity. HexBox reuses a matching local image
+or builds it before creating a machine.
+
+- A Nix directory path such as `./builder-image` snapshots the directory in
+  the Nix store. Include only build inputs. Changes to those files change
+  the image identity.
+- An absolute string such as `"/Users/me/builder-image"` points to a live host
+  directory. Only the path is tracked. Bump `nixVersion` after editing its files.
+- Without a context, the unmodified reference Containerfile uses the bundled
+  image scripts. Other recipes get an empty directory. If you customize the
+  recipe, supply its companion files in your context.
 
 After changing image identity, save any guest data you need and run
 `hb builder reset` to apply the change. **Reset deletes the guest store.**

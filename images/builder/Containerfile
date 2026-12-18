@@ -31,7 +31,7 @@ RUN apk add --no-cache --virtual .hexbox-plan-tools python3 && \
       "https://install.lix.systems/lix/${LIX_VERSION}/lix-installer-${installer_arch}" && \
     chmod 0755 /tmp/lix-installer && \
     /tmp/lix-installer plan linux --init none --no-modify-profile > /tmp/lix-plan.json && \
-    python3 /tmp/patch-lix-plan.py && \
+    python3 /tmp/patch-lix-plan.py /tmp/lix-plan.json && \
     /tmp/lix-installer install --no-confirm /tmp/lix-plan.json && \
     shopt -s nullglob && \
     set -- /nix/store/*-lix-"${LIX_VERSION}" && \

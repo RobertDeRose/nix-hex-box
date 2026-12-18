@@ -1,46 +1,50 @@
 #!/usr/bin/env python3
-"""Skip default profile setup in the Lix installer plan.
-
-The image build links the installed Lix store path to the default profile.
-Update /tmp/lix-plan.json in place and fail if the expected action is absent.
-"""
+"""Skip default profile setup because the image links the Lix store path itself."""
 
 import json
+from pathlib import Path
 import sys
 
-PLAN_PATH = "/tmp/lix-plan.json"
 
-try:
-    with open(PLAN_PATH, "r", encoding="utf-8") as plan_file:
-        plan = json.load(plan_file)
-except (OSError, json.JSONDecodeError) as error:
-    print(f"ERROR: failed to read {PLAN_PATH}: {error}", file=sys.stderr)
-    sys.exit(1)
+def patch_plan(path: Path) -> None:
+    """Mark Lix's default profile step complete in the supplied install plan.
 
-modified = False
-for step in plan.get("actions", []):
-    action = step.get("action", {})
-    if action.get("action_name") != "configure_nix":
-        continue
+    Args:
+        path: JSON plan to update in place.
 
-    setup_default_profile = action.get("setup_default_profile")
-    if setup_default_profile is None:
-        continue
+    Raises:
+        OSError: The plan could not be read or written.
+        ValueError: The JSON is invalid or lacks the expected installer step.
+    """
+    plan = json.loads(path.read_text(encoding="utf-8"))
+    modified = False
+    for step in plan.get("actions", []):
+        action = step.get("action", {})
+        if action.get("action_name") != "configure_nix":
+            continue
+        setup = action.get("setup_default_profile")
+        if setup is not None:
+            setup["state"] = "Completed"
+            modified = True
 
-    setup_default_profile["state"] = "Completed"
-    modified = True
+    if not modified:
+        raise ValueError("configure_nix.setup_default_profile not found in Lix install plan")
+    path.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")
 
-if not modified:
-    print(
-        "ERROR: configure_nix.setup_default_profile not found in Lix install plan",
-        file=sys.stderr,
-    )
-    sys.exit(1)
 
-try:
-    with open(PLAN_PATH, "w", encoding="utf-8") as plan_file:
-        json.dump(plan, plan_file, indent=2)
-        plan_file.write("\n")
-except OSError as error:
-    print(f"ERROR: failed to write {PLAN_PATH}: {error}", file=sys.stderr)
-    sys.exit(1)
+def main() -> int:
+    """Patch the image build's plan and return a shell exit status."""
+    if len(sys.argv) != 2:
+        print("usage: patch-lix-plan.py PLAN", file=sys.stderr)
+        return 2
+    path = Path(sys.argv[1])
+    try:
+        patch_plan(path)
+    except (OSError, ValueError) as error:
+        print(f"ERROR: {path}: {error}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

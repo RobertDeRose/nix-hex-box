@@ -25,8 +25,8 @@ pushes and manual runs also publish `builderImage.releaseTag` from
 `modules/runtime-versions.nix`.
 
 Custom images use `localhost/hexbox-builder:<generation>`. The generation
-includes the repository, version, Containerfile content hash and context path.
-Context file changes require a version bump.
+includes the repository, version, Containerfile content hash and
+[build context](src/getting-started/configuration.md#using-your-own-builder-image).
 
 ## Runtime Model
 

@@ -28,6 +28,9 @@
         {
           formatter = pkgs.nixfmt;
           checks = pkgs.lib.optionalAttrs (system == "aarch64-darwin") {
+            builder-image =
+              assert import ./tests/builder-image.nix;
+              pkgs.writeText "hexbox-image-contract" "ok";
             example =
               let
                 host = inputs.darwin.lib.darwinSystem {
@@ -43,7 +46,6 @@
                 };
                 cfg = host.config;
               in
-              assert import ./tests/builder-image.nix;
               assert cfg.services.container-builder.user == "alex";
               assert (builtins.head cfg.nix.buildMachines).hostName == "container-builder";
               pkgs.writeText "hexbox-example" cfg.system.activationScripts.extraActivation.text;

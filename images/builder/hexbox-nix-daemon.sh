@@ -1,5 +1,6 @@
 #!/bin/sh
-# Route SSH store requests through the guest daemon rule.
+# Forward SSH store requests to the daemon. The bootstrap sudo rule permits
+# the SSH user to invoke it with --stdio.
 set -eu
 if [ "$(id -u)" -eq 0 ]; then
   exec /nix/var/nix/profiles/default/bin/nix-daemon "$@"
