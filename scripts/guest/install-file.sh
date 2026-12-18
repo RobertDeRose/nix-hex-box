@@ -2,9 +2,7 @@
 # Publish a complete file only if its producer succeeded. A subshell keeps
 # the cleanup trap local to this write, including on an interrupted bootstrap.
 # Arguments:
-#   $1: Destination path.
-#   $2: File mode.
-#   Remaining arguments: Producer command and its arguments.
+#   Destination path, file mode, producer command and its arguments.
 # Returns:
 #   Nonzero if the producer or publication fails.
 install_file() (

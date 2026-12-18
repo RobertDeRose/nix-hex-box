@@ -5,8 +5,7 @@
 #   idle_enable, timeout_seconds, bootstrap_version
 # Outputs:
 #   Shell assignments followed by the program. Never log the resulting stream.
-: "${idle_log:?}"
-: "${guest_sources:?}" "${ssh_key_path:?}" "${host_key_path:?}"
+: "${idle_log:?}" "${guest_sources:?}" "${ssh_key_path:?}" "${host_key_path:?}"
 : "${ssh_user:?}" "${ssh_port:?}" "${idle_enable:?}" "${timeout_seconds:?}" "${bootstrap_version:?}"
 
 # Encode each input separately so the guest needs no positional argument order.
@@ -35,7 +34,7 @@ encode host_key_pub_b64 < "$host_key_path.pub"
 encode watchdog_b64 < "$guest_sources/idle-watchdog.sh"
 {
   echo '#!/bin/sh'
-  printf "idle_log='%s'\n" "$idle_log"
+  printf '%s' "$idle_log" | encode idle_log_b64
   cat "${shared[@]}" "$guest_sources/prepare-runtime.sh"
 } | encode runtime_prepare_b64
 printf '%s' "$ssh_user" | encode ssh_user_b64

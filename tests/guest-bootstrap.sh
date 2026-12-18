@@ -5,7 +5,8 @@ cd "$(dirname "${BASH_SOURCE[0]}")/.."
 image=${1:-$(nix eval --offline --raw -f modules/runtime-versions.nix builderImage.repository):$(nix eval --offline --raw -f modules/runtime-versions.nix builderImage.version)}
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
-export idle_log=/var/log/hexbox-idle.log guest_sources="$PWD/scripts/guest" ssh_key_path="$tmp/client" host_key_path="$tmp/host" ssh_user=hbtest
+export idle_log="/var/log/builder's idle.log"
+export guest_sources="$PWD/scripts/guest" ssh_key_path="$tmp/client" host_key_path="$tmp/host" ssh_user=hbtest
 for file in "$ssh_key_path.pub" "$host_key_path" "$host_key_path.pub"; do echo fixture > "$file"; done
 payload() {
   idle_enable=$1 timeout_seconds=$2 bootstrap_version=$3 ssh_port=$4 \
@@ -13,7 +14,8 @@ payload() {
 }
 first=$(payload true 300 A 2222)
 second=$(payload false 120 B 2223)
-container run --rm -i --entrypoint /bin/sh "$image" -se "$first" "$second" << 'GUEST'
+container run --rm -i --entrypoint /bin/sh "$image" -se "$first" "$second" "$idle_log" << 'GUEST'
+expected_log=$3
 printf '%s' "$1" | base64 -d > /tmp/A
 printf '%s' "$2" | base64 -d > /tmp/B
 mkdir -p /tmp/bin /etc/hexbox
@@ -53,7 +55,7 @@ check_boot() {
   test ! -e /etc/hexbox/idle-enable
   if [ "$1" = true ] && [ "$3" != incomplete ]; then
     timeout 3 sh -c 'until [ -s /tmp/watchdog ]; do sleep 0.05; done'
-    test "$(cat /tmp/watchdog)" = "$2 /var/log/hexbox-idle.log"
+    test "$(cat /tmp/watchdog)" = "$2 $expected_log"
   else
     test ! -e /tmp/watchdog
   fi
@@ -79,11 +81,11 @@ getent group nixbld | grep -Eq '[:,]nixbld32(,|$)'
   samples=0
   sleep() { samples=$((samples + 1)); if [ "$samples" -gt 3 ]; then exit 0; fi; }
   ss() { [ "$samples" -ne 2 ]; }
-  set -- 300 /var/log/hexbox-idle.log
+  set -- 300 "$expected_log"
   . /tmp/watchdog-real
 )
-test "$(grep -c 'idle=30$' /var/log/hexbox-idle.log)" = 2
-grep -q 'socket check failed' /var/log/hexbox-idle.log
+test "$(grep -c 'idle=30$' "$expected_log")" = 2
+grep -q 'socket check failed' "$expected_log"
 if FAIL_AT=/etc/hexbox/boot-policy bootstrap B; then exit 1; else test "$?" = 42; fi
 grep -qx 'Port 2223' /etc/ssh/sshd_config
 test ! -e /nix/var/hexbox/bootstrap-version

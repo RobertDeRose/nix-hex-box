@@ -1,5 +1,6 @@
 # shellcheck shell=sh
 # Install the named inputs emitted by guest-payload.sh under the setup lock.
+# The payload supplies layout.sh, install_file, ensure_group and ensure_user.
 # Globals:
 #   guest_dir, setup_lock, setup_pending, active_marker, watchdog, boot_policy,
 #   ssh_user_b64, ssh_port, auth_key_b64, host_key_b64, host_key_pub_b64,
@@ -45,7 +46,7 @@ flock -x 9
 rm -f "$active_marker"
 : > "$setup_pending"
 ensure_group "$ssh_user" login
-ensure_user "$ssh_user" "$ssh_user" "$ssh_shell"
+ensure_user "$ssh_user" "$ssh_user" login "$ssh_shell"
 
 ssh_home=$(getent passwd "$ssh_user" | cut -d: -f6)
 if [ -z "$ssh_home" ]; then

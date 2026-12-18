@@ -86,7 +86,7 @@ let
   guestPayload = ../scripts/guest-payload.sh;
   payloadScript = pkgs.writeShellScript "hexbox-guest-payload" ''
     set -euo pipefail
-    idle_log=${idleLog}
+    idle_log=${escapeShellArg idleLog}
     guest_sources=${guestSources}
     ssh_key_path=${escapeShellArg sshKeyPath}
     host_key_path=${escapeShellArg hostKeyPath}
@@ -216,7 +216,7 @@ let
     export HB_RUNTIME_LIB=${../scripts/runtime.sh}
     export HB_LOGIN_PROBE=${loginProbe}
     export HB_SSH_BIN=/usr/bin/ssh
-    export HB_IDLE_LOG=${idleLog}
+    export HB_IDLE_LOG=${escapeShellArg idleLog}
     export HB_TIMEOUT_BIN=${escapeShellArg "${pkgs.coreutils}/bin/timeout"}
     export HB_CONTAINER_NAME=${escapeShellArg machineName}
     export HB_RECONCILE_HOST_CONTAINER_INTERNAL=${reconcileHostContainerInternalScript}

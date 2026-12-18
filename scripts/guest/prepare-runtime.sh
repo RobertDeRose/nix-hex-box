@@ -1,31 +1,14 @@
 # shellcheck shell=sh
 # Prepare build users and devices, start idle policy and publish this boot.
+# guest-payload.sh supplies layout.sh, install_file and ensure_build_users.
 # Globals:
-#   setup_lock, boot_policy, setup_pending, active_marker, watchdog, idle_log
+#   setup_lock, boot_policy, setup_pending, active_marker, watchdog, idle_log_b64
 set -eu
-: "${setup_lock:?}" "${boot_policy:?}" "${setup_pending:?}" "${active_marker:?}" "${watchdog:?}" "${idle_log:?}"
+: "${setup_lock:?}" "${boot_policy:?}" "${setup_pending:?}" "${active_marker:?}" "${watchdog:?}"
+idle_log=$(printf '%s' "${idle_log_b64:?}" | base64 -d)
 
 build_group=nixbld
-ensure_group "$build_group" build
-
-# Lix enumerates the explicit group list, even for users with this primary GID.
-members=$(getent group "$build_group" | cut -d: -f4)
-index=1
-while [ "$index" -le 32 ]; do
-  build_user="$build_group$index"
-  ensure_user "$build_user" "$build_group"
-  case ",$members," in
-    *,"$build_user",*) ;;
-    *)
-      if command -v usermod > /dev/null 2>&1; then
-        usermod -a -G "$build_group" "$build_user"
-      else
-        addgroup "$build_user" "$build_group"
-      fi
-      ;;
-  esac
-  index=$((index + 1))
-done
+ensure_build_users "$build_group"
 
 mkdir -p /dev/net
 if [ ! -e /dev/net/tun ] && command -v mknod > /dev/null 2>&1; then
