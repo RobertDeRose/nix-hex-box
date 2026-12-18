@@ -1,4 +1,5 @@
 FROM alpine:3.22
+# Keep local builds aligned with modules/runtime-versions.nix.
 ARG LIX_VERSION=2.95.2
 
 # Rebuild weekly with Alpine's current packages on the selected release.
@@ -23,6 +24,8 @@ RUN apk add --no-cache \
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
 COPY patch-lix-plan.py /tmp/patch-lix-plan.py
 
+# Bootstrap creates the configured SSH account. Remove Alpine's BusyBox init
+# symlink before copying the image entry point into its place.
 # hadolint ignore=DL3018
 RUN apk add --no-cache --virtual .hexbox-plan-tools python3 && \
     installer_arch="$(uname -m)-linux" && \
@@ -45,9 +48,7 @@ RUN apk add --no-cache --virtual .hexbox-plan-tools python3 && \
     ln -sfn "$lix_store" /nix/var/nix/profiles/default && \
     rm -f /tmp/lix-installer /tmp/lix-plan.json /tmp/patch-lix-plan.py && \
     apk del .hexbox-plan-tools && \
-    mkdir -p /etc/hexbox /etc/machine /run/sshd /usr/local/bin /var/empty && \
-    adduser -D -s /bin/bash builder && \
-    passwd -d builder && \
+    mkdir -p /etc/machine /usr/local/bin && \
     ln -sf /usr/local/bin/hexbox-nix-daemon /usr/local/bin/nix-daemon && \
     rm -f /sbin/init
 

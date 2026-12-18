@@ -66,6 +66,11 @@ check_boot() {
 }
 bootstrap A
 check_boot true 300 A
+if FAIL_AT=/etc/ssh/sshd_config bootstrap B; then exit 1; else test "$?" = 42; fi
+grep -qx 'Port 2222' /etc/ssh/sshd_config
+test ! -e /nix/var/hexbox/bootstrap-version
+bootstrap A
+check_boot true 300 A
 getent group nixbld | grep -Eq '[:,]nixbld31(,|$)'
 getent group nixbld | grep -Eq '[:,]nixbld32(,|$)'
 

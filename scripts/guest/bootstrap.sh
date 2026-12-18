@@ -8,14 +8,22 @@ set -eu
 : "${ssh_user_b64:?}" "${ssh_port:?}" "${auth_key_b64:?}" "${host_key_b64:?}" "${host_key_pub_b64:?}"
 : "${runtime_prepare_b64:?}" "${watchdog_b64:?}" "${idle_enable:?}" "${timeout_seconds:?}" "${bootstrap_version:?}"
 
-# Install a guest program atomically so an interrupted update leaves it usable.
+# Publish a complete file only if its producer succeeded. A subshell keeps
+# the cleanup trap local to this write, including on an interrupted bootstrap.
 # Arguments:
-#   Base64 program and absolute destination.
-install_program() {
-  tmp=$(mktemp "$2.XXXXXXXX")
-  printf '%s' "$1" | base64 -d > "$tmp"
-  chmod 0755 "$tmp"
-  mv -f "$tmp" "$2"
+#   Destination, mode and the command that writes the new content to stdout.
+install_file() (
+  dest=$1 mode=$2
+  shift 2
+  tmp=$(mktemp "$dest.XXXXXXXX")
+  trap 'rm -f "$tmp"' EXIT
+  "$@" > "$tmp"
+  chmod "$mode" "$tmp"
+  mv -f "$tmp" "$dest"
+)
+
+decode() {
+  printf '%s' "$1" | base64 -d
 }
 
 for tool in getent base64 flock socat; do
@@ -28,13 +36,13 @@ if [ ! -x /sbin/init ]; then
   echo "an executable /sbin/init is required for HexBox boot" >&2
   exit 1
 fi
-ssh_user=$(printf '%s' "$ssh_user_b64" | base64 -d)
+ssh_user=$(decode "$ssh_user_b64")
 ssh_shell=/bin/bash
 if [ ! -x "$ssh_shell" ]; then
   ssh_shell=/bin/sh
 fi
 
-mkdir -p /etc/hexbox /etc/nix /etc/ssh /etc/sudoers.d "$guest_dir" /run/sshd /usr/local/bin /var/log
+mkdir -p /etc/hexbox /etc/nix /etc/ssh /etc/sudoers.d "$guest_dir" /run/sshd /var/log
 # Boot preparation publishes under the same lock. Exit releases it even if
 # bootstrap fails with setup-incomplete still present.
 exec 9> "$setup_lock"
@@ -70,17 +78,15 @@ if [ -z "$ssh_home" ]; then
   ssh_home="/home/$ssh_user"
 fi
 mkdir -p "$ssh_home/.ssh"
-printf '%s' "$auth_key_b64" | base64 -d > "$ssh_home/.ssh/authorized_keys"
-printf '%s' "$host_key_b64" | base64 -d > /etc/ssh/ssh_host_ed25519_key
-printf '%s' "$host_key_pub_b64" | base64 -d > "$guest_host_key.pub"
-cp "$guest_host_key.pub" /etc/ssh/ssh_host_ed25519_key.pub
 chmod 0700 "$ssh_home/.ssh"
-chmod 0600 "$ssh_home/.ssh/authorized_keys" /etc/ssh/ssh_host_ed25519_key
-chmod 0644 "$guest_host_key.pub"
+install_file "$ssh_home/.ssh/authorized_keys" 0600 decode "$auth_key_b64"
+install_file /etc/ssh/ssh_host_ed25519_key 0600 decode "$host_key_b64"
+install_file "$guest_host_key.pub" 0644 decode "$host_key_pub_b64"
+install_file /etc/ssh/ssh_host_ed25519_key.pub 0644 cat "$guest_host_key.pub"
 chown -R "$ssh_user:$ssh_user" "$ssh_home/.ssh"
 passwd -d "$ssh_user" > /dev/null 2>&1 || true
 
-cat > /etc/nix/nix.conf << NIXCONF
+install_file /etc/nix/nix.conf 0644 cat << NIXCONF
 trusted-users = root $ssh_user
 experimental-features = nix-command flakes
 build-users-group = nixbld
@@ -91,12 +97,11 @@ narinfo-cache-positive-ttl = 3600
 narinfo-cache-negative-ttl = 60
 NIXCONF
 
-cat > /etc/sudoers.d/hexbox-builder << SUDOERS
+install_file /etc/sudoers.d/hexbox-builder 0440 cat << SUDOERS
 $ssh_user ALL=(root) NOPASSWD: /nix/var/nix/profiles/default/bin/nix-daemon --stdio
 SUDOERS
-chmod 0440 /etc/sudoers.d/hexbox-builder
 
-cat > /etc/ssh/sshd_config << SSHCONF
+install_file /etc/ssh/sshd_config 0644 cat << SSHCONF
 Port $ssh_port
 ListenAddress 0.0.0.0
 HostKey /etc/ssh/ssh_host_ed25519_key
@@ -113,30 +118,18 @@ MaxStartups 64:30:128
 MaxSessions 64
 SSHCONF
 
-trap 'rm -f "${tmp:-}"' EXIT
 if [ ! -e "$guest_dir/image-init" ]; then
-  tmp=$(mktemp "$guest_dir/image-init.XXXXXXXX")
-  cp /sbin/init "$tmp"
-  chmod 0755 "$tmp"
-  mv -f "$tmp" "$guest_dir/image-init"
+  install_file "$guest_dir/image-init" 0755 cat /sbin/init
 fi
+install_file "$watchdog" 0755 decode "$watchdog_b64"
+install_file "$guest_dir/prepare-runtime" 0755 decode "$runtime_prepare_b64"
 
-install_program "$watchdog_b64" "$watchdog"
-install_program "$runtime_prepare_b64" "$guest_dir/prepare-runtime"
-
-# Init and the watchdog must see a single policy, even after an interrupted
-# update followed by a rollback. Only boot preparation publishes active values.
-tmp=$(mktemp "$boot_policy.XXXXXXXX")
-printf '%s %s %s\n' "$idle_enable" "$timeout_seconds" "$bootstrap_version" > "$tmp"
-mv -f "$tmp" "$boot_policy"
-
-tmp=$(mktemp /sbin/init.XXXXXXXX)
-cat > "$tmp" << INIT
+# Boot preparation must see the policy and requested version together.
+install_file "$boot_policy" 0600 printf '%s %s %s\n' "$idle_enable" "$timeout_seconds" "$bootstrap_version"
+install_file /sbin/init 0755 cat << INIT
 #!/bin/sh
 set -eu
 "$guest_dir/prepare-runtime"
 exec "$guest_dir/image-init" "\$@"
 INIT
-chmod 0755 "$tmp"
-mv -f "$tmp" /sbin/init
 rm -f "$active_marker" "$setup_pending"

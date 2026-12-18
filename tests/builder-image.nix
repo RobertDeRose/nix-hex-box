@@ -2,6 +2,8 @@
 # unstable across flake revisions, so compare content and context separately.
 let
   versions = (import ../modules/runtime-versions.nix).builderImage;
+  alpine = builtins.match "alpine-([0-9.]+)-lix-.*" versions.releaseTag;
+  lines = builtins.split "\n" (builtins.readFile recipe.imageContainerfile);
   image = import ../modules/builder-image.nix;
   base = {
     imageRepository = "example/builder";
@@ -16,9 +18,8 @@ let
   changed = builtins.toFile "different-name" "FROM alpine";
   local = image recipe;
 in
-assert builtins.elem "ARG LIX_VERSION=${versions.lixVersion}" (
-  builtins.split "\n" (builtins.readFile recipe.imageContainerfile)
-);
+assert alpine != null && builtins.elem "FROM alpine:${builtins.head alpine}" lines;
+assert builtins.elem "ARG LIX_VERSION=${versions.lixVersion}" lines;
 assert builtins.readFile local.containerfile == builtins.readFile recipe.imageContainerfile;
 assert (image base).containerfile == "";
 assert local.isLocal && !(image base).isLocal;
