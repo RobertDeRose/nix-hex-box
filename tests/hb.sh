@@ -132,15 +132,18 @@ if grep -q '^system ' "$LOG"; then exit 1; fi
 SERVICE_DOWN=1 hb doctor runtime > "$tmp/output"
 grep -Fxq 'system start --enable-kernel-install' "$LOG"
 if SERVICE_DOWN=1 START_RESULT=1 hb doctor runtime > "$tmp/output"; then exit 1; fi
-grep -q 'runtime recovery failed' "$tmp/output"
+grep -Eq '^container system +❌ recovery failed$' "$tmp/output"
 hb doctor > "$tmp/output"
-grep -q 'Host check skipped' "$tmp/output"
+grep -Eq '^container system +✅ available$' "$tmp/output"
+grep -Eq '^google[.]com:443 +✅ reachable$' "$tmp/output"
+grep -Eq '^host[.]container[.]internal +⚠️ disabled$' "$tmp/output"
 if hb doctor host > "$tmp/output" 2>&1; then exit 1; fi
 grep -q 'exposure is disabled' "$tmp/output"
 if grep -q host.container.internal "$LOG"; then exit 1; fi
 
 HB_EXPOSE_HOST_CONTAINER_INTERNAL=true HOST_RESULT=0 hb doctor host 8080 > "$tmp/output"
-grep -q 'can reach host.container.internal:8080' "$tmp/output"
+grep -Eq '^host[.]container[.]internal +✅ resolved$' "$tmp/output"
+grep -Eq '^host[.]container[.]internal:8080 +✅ reachable$' "$tmp/output"
 if HB_EXPOSE_HOST_CONTAINER_INTERNAL=true hb doctor host bad > "$tmp/output" 2>&1; then exit 1; fi
 grep -q 'Port must be numeric' "$tmp/output"
 if hb builder logs idle --lines bad > "$tmp/output" 2>&1; then exit 1; fi

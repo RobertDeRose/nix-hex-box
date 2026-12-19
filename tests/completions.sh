@@ -37,12 +37,13 @@ fish_candidates() {
   # shellcheck disable=SC2016
   fish -N -c 'source assets/completions/hb.fish; complete -C "hb $argv"' "$*"
 }
-# Compare every choice with the shipped parser, including both command groups.
+
+# Read the commands at each level from the Nix-built parser.
 commands() {
   bash "$tmp/hb" "$@" --help | awk '/^COMMANDS:/{list=1;next} list && NF {print $1}'
 }
 
-# Derive the short and long forms of each flag from the installed parser.
+# Derive the short and long forms of each flag from the generated help.
 flags() {
   bash "$tmp/hb" "$@" --help | awk '/^  -/ { sub(/,/, "", $1); print $1; print $2 }'
 }

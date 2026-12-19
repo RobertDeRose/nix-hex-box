@@ -6,10 +6,11 @@ set -eo pipefail
 # @describe Helper CLI for nix-hex-box container-builder operations
 # @version @source@
 # @meta binname hb
-# @flag -h --help Show command help
-# @flag -V --version Show the CLI source version
+# @flag -h --help Print help
+# @flag -V --version Print version
 
 network_seconds=10
+host_domain=host.container.internal
 
 # Load the module's bindings only when a command needs them.
 # Globals:
@@ -140,7 +141,7 @@ probe_common_external_domains() {
 # Outputs:
 #   A health row on stdout.
 # Returns:
-#   Nonzero when the row warrants a repair suggestion.
+#   Nonzero when the probe fails or times out.
 probe_row() {
   local label=$1 success=$2 failure_state=$3 failure=$4
   shift 4
@@ -392,7 +393,7 @@ doctor() {
   if [ "$expose_host_container_internal" = true ]; then
     doctor::host
   else
-    print_mark skip 'Host check skipped because host.container.internal is disabled'
+    print_state_row "$host_domain" skip disabled
   fi
 }
 
@@ -415,12 +416,7 @@ probe_container_tcp_target() {
 doctor::runtime() {
   hb_init
   print_heading '🩻' 'Runtime check'
-  if ensure_runtime; then
-    print_mark ok 'Apple container runtime is available'
-  else
-    print_mark fail 'Apple container runtime recovery failed'
-    return 1
-  fi
+  probe_row 'container system' available fail 'recovery failed' ensure_runtime
 }
 
 # Recreate the host DNS record with the privileges required by Apple.
@@ -469,26 +465,18 @@ doctor::host() {
   print_heading '🏠' 'Host reachability check'
 
   if [ "$expose_host_container_internal" != true ]; then
-    print_error 'host.container.internal exposure is disabled in services.container-builder.exposeHostContainerInternal'
+    print_state_row "$host_domain" fail 'exposure is disabled in services.container-builder.exposeHostContainerInternal' >&2
     return 1
   fi
   if [ -n "$port" ]; then require_number Port "$port"; fi
 
   "$start_script" > /dev/null
-  if ! check_host_access probe_container_dns_name host.container.internal; then
-    print_mark fail 'Builder cannot resolve host.container.internal'
-    return 1
+  probe_row "$host_domain" resolved fail unresolved \
+    check_host_access probe_container_dns_name "$host_domain" || return 1
+  if [ -n "$port" ]; then
+    probe_row "$host_domain:$port" reachable fail unreachable \
+      check_host_access probe_container_tcp_target "$host_domain" "$port"
   fi
-  print_mark ok 'Builder resolves host.container.internal'
-  if [ -z "$port" ]; then
-    return 0
-  fi
-
-  if ! check_host_access probe_container_tcp_target host.container.internal "$port"; then
-    print_mark fail "Builder cannot reach host.container.internal:$port"
-    return 1
-  fi
-  print_mark ok "Builder can reach host.container.internal:$port"
 }
 
 # argc treats groups as help topics. Both groups have a useful default.
