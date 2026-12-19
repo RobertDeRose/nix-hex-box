@@ -60,9 +60,10 @@ case "$1" in
     case "$args" in *" --store ssh-ng://alternate "*) ;; *) exit 11 ;; esac
     exit "${BUILD_RESULT:-0}" ;;
   store)
+    [ "$2" = info ] || exit 2
     echo "store options ${NIX_SSHOPTS:-}" >> "$LOG"
     if [ "${STALL_STORE:-0}" = 1 ]; then exec sleep 30; fi
-    exit "${PING_RESULT:-0}" ;;
+    exit "${STORE_INFO_RESULT:-0}" ;;
   *) exit 2 ;;
 esac
 EOF
@@ -161,7 +162,7 @@ printf 'ProxyCommand "%s/proxy" probe\n' "$tmp" > "$HB_PROBE_SSH_CONFIG"
 for protocol in ssh-ng ssh; do
   : > "$LOG"
   HB_REMOTE_STORE="$protocol://alternate" hb builder status > "$tmp/output"
-  grep -Fxq "nix store ping --store $protocol://alternate" "$LOG"
+  grep -Fxq "nix store info --store $protocol://alternate" "$LOG"
   grep -q 'ssh handshake.*⏳ starting' "$tmp/output"
   grep -q 'remote store.*✅ reachable' "$tmp/output"
   if grep -Eq '^(start|startup)$' "$LOG"; then exit 1; fi
@@ -180,14 +181,14 @@ hb builder repair > "$tmp/output"
 grep -Fxq "store options -F $HB_PROBE_SSH_CONFIG" "$LOG"
 grep -q 'google[.]com:443.*❌ unreachable' "$tmp/output"
 grep -q 'remote store.*✅ reachable' "$tmp/output"
-if PING_RESULT=1 hb builder repair > "$tmp/output"; then exit 1; fi
+if STORE_INFO_RESULT=1 hb builder repair > "$tmp/output"; then exit 1; fi
 grep -q 'remote store.*❌ unreachable' "$tmp/output"
 
 # A timed-out store must not consume three full timeouts or hide the status rows.
 : > "$LOG"
-PING_RESULT=124 hb builder status > "$tmp/output"
+STORE_INFO_RESULT=124 hb builder status > "$tmp/output"
 grep -q 'remote store.*timed out' "$tmp/output"
-[ "$(grep -c '^nix store ping ' "$LOG")" -eq 1 ]
+[ "$(grep -c '^nix store info ' "$LOG")" -eq 1 ]
 if STALL_STORE=1 timeout 12 bash "$tmp/hb" builder repair > "$tmp/output"; then
   exit 1
 else
@@ -218,8 +219,8 @@ if BUILD_RESULT=7 hb builder test; then exit 1; else [ "$?" -eq 7 ]; fi
 # run the same fresh build with the configured SSH alias on the guest.
 : > "$LOG"
 export HB_REMOTE_STORE=ssh://alternate
-if PING_RESULT=6 hb builder test; then exit 1; else [ "$?" -eq 6 ]; fi
-grep -Fxq 'nix store ping --store ssh://alternate' "$LOG"
+if STORE_INFO_RESULT=6 hb builder test; then exit 1; else [ "$?" -eq 6 ]; fi
+grep -Fxq 'nix store info --store ssh://alternate' "$LOG"
 if grep -q '^ssh ' "$LOG"; then exit 1; fi
 hb builder test
 if BUILD_RESULT=8 hb builder test; then exit 1; else [ "$?" -eq 8 ]; fi

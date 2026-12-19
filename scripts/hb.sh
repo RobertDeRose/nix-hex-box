@@ -85,11 +85,11 @@ inspect_container() {
 # Globals:
 #   probe_ssh_config, remote_store
 # Arguments:
-#   Maximum number of ping attempts.
+#   Maximum number of store checks.
 # Returns:
 #   The retry helper's status.
 status_remote_store() {
-  NIX_SSHOPTS="-F $probe_ssh_config" status_with_retries "$1" nix store ping --store "$remote_store"
+  NIX_SSHOPTS="-F $probe_ssh_config" status_with_retries "$1" nix store info --store "$remote_store"
 }
 
 # Retry quick failures one second apart, stopping on the first timeout.
@@ -286,7 +286,7 @@ run_remote_build_smoke() {
     # protocol check and the guest build, passing the expression over stdin.
     # shellcheck disable=SC2016 # The caller and guest expand different arguments.
     build_args=(
-      "$BASH" -ec 'nix store ping --store "$1" </dev/null; shift; exec "$@"'
+      "$BASH" -ec 'nix store info --store "$1" </dev/null; shift; exec "$@"'
       hb "$remote_store" "${guest_ssh[@]}"
       'nix build --builders "" --no-link --option substitute false --impure --expr "$(cat)"'
     )

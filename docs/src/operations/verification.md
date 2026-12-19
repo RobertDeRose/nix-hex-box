@@ -48,7 +48,7 @@ hb builder test
 ```
 
 With the default `ssh-ng` protocol, Nix builds a fresh derivation directly in
-the configured store. With legacy `ssh`, HexBox pings that store and runs the
+the configured store. With legacy `ssh`, HexBox checks that store and runs the
 build on the same guest over SSH. Both paths disable other builders and
 substitution and share a 60-second limit for the entire test. Normal host
 scheduling and copying the result back to your Mac are separate steps.
@@ -111,7 +111,7 @@ The builder is an ordinary Nix remote builder, so the usual tools work too:
 
 ```bash
 ssh nix-builder true
-nix store ping --store ssh-ng://container-builder
+nix store info --store ssh-ng://container-builder
 ```
 
 To exercise normal scheduling with local jobs disabled:
