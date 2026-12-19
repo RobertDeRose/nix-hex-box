@@ -41,8 +41,13 @@ however you like.
 
 ## Publishing the builder image
 
-The build workflow reads the image repository, version, release tag and Lix
-version from `modules/runtime-versions.nix`. Publication waits until the
+Pull requests that change the builder image files, runtime versions or image
+workflow build the reference image for `linux/amd64`. This check uses the
+Containerfile defaults and runs without registry login or publication.
+
+The publishing job builds for `linux/arm64` and `linux/amd64`. It reads the
+image repository, version, release tag and Lix version from
+`modules/runtime-versions.nix`. Publication waits until the
 commit referenced by the Lix tag is at least seven days old. The weekly
 schedule updates only `latest`. Eligible image-definition pushes and manual
 runs also publish the release tag. If a push falls inside the waiting

@@ -7,27 +7,40 @@ on:
   push:
     branches:
       - main
-    paths:
+    paths: &image-paths
       - .github/workflows/build-builder-image.yml
       - images/builder/**
       - modules/runtime-versions.nix
+  pull_request:
+    paths: *image-paths
 
 permissions:
   contents: read
-  packages: write
 
 concurrency:
   group: builder-image-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
-  build:
-    if: github.repository == 'RobertDeRose/nix-hex-box'
+  check:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
+      - &checkout
+        uses: actions/checkout@df4cb1c069e1874edd31b4311f1884172cec0e10
         with:
           persist-credentials: false
+      - name: Build the reference image without publishing
+        run: docker buildx build --platform linux/amd64 -f images/builder/Containerfile images/builder
+
+  build:
+    if: github.event_name != 'pull_request' && github.repository == 'RobertDeRose/nix-hex-box'
+    permissions:
+      contents: read
+      packages: write
+    runs-on: ubuntu-latest
+    steps:
+      - *checkout
 
       - uses: cachix/install-nix-action@8aa03977d8d733052d78f4e008a241fd1dbf36b3
         with:
