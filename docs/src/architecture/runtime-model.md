@@ -4,7 +4,7 @@ description: "The builder is a persistent Apple container machine: it keeps its 
 
 # The builder machine
 
-The builder is an Apple `container` machine named `nix-builder`. Unlike an
+The builder is an Apple `container` machine named `nix-builder` by default. Unlike an
 ordinary container, a machine is a persistent virtual machine: it keeps its
 disk when it stops, and boots back into the same state. That's what lets the
 builder shut down when idle without losing its work.
@@ -13,49 +13,98 @@ builder shut down when idle without losing its work.
 
 The machine runs the builder image (Alpine Linux with OpenSSH and Lix, unless
 you [use your own](../getting-started/configuration.md#using-your-own-builder-image)).
-When HexBox first creates it, a setup script:
+On creation and whenever guest settings change, HexBox runs a setup script
+with the following responsibilities.
 
-- installs your Mac's SSH key for the `builder` user, and the machine's host
-  key,
-- writes a short `nix.conf` that uses `https://cache.nixos.org/`, so builds can
-  download what's already been built instead of compiling it,
-- adds a sudo rule that lets `builder` run only the Nix daemon as root, which
-  Nix needs to build, and
-- installs the idle watchdog that shuts the machine down.
+- Install the host key and grant SSH access to the configured `sshUser`
+  (`builder` by default).
+- Configure the Nix cache and allow the SSH user to run the Nix daemon
+  through sudo.
+- Wrap the original image init so boot preparation starts the idle watchdog
+  when enabled, then hands control to the original init.
 
 On every boot, the machine also creates the `nixbld` build users and makes
 `/dev/net/tun` available, which sandboxed builds need for networking.
 
 ## Its `/nix` store is kept
 
-Everything the builder builds or downloads stays in its `/nix` store. Stopping
-and starting the machine keeps it. Two things delete it, because both replace
-the machine:
+Startup, SSH probes and `hb builder repair` preserve the disk. When the
+[image identity](../getting-started/configuration.md#using-your-own-builder-image)
+changes, startup stops and reports the mismatch. Restore the previous image
+settings to keep using the machine, or save any data you need and run
+`hb builder reset`. **Reset deletes the named machine and its guest store.**
+Outputs already copied back to your Mac are unaffected.
 
-- running `hb builder reset`, and
-- changing the image, for example a new `nixVersion` or a different
-  Containerfile. HexBox notices the change on the next start and recreates the
-  machine.
+Activation, startup, stop and reset share a system-wide lock. If a switch
+finishes before an older request gets the lock, HexBox rejects that request,
+even after a change of `workingDirectory`. Retry with the installed `hb`.
 
-Changing other settings, such as the idle timeout, updates the machine in
-place and keeps the store.
+Each machine name needs its own state directory. Changing `containerName`
+doesn't change the default `workingDirectory`. Set both together when
+creating a second builder. If the disk record names another machine,
+HexBox refuses to start, stop or reset the machine. The record stays intact.
+To switch back, restore the original name and directory together.
+
+Reset pulls or builds the replacement before removing the existing machine.
+A failed pull or build leaves the disk intact. Apple's runtime removes machines
+by name, so avoid reusing that name while reset is running.
+
+Ordinary startup compares the disk ID against `machine-generation` on your
+Mac. Inspecting the disk can boot a stopped machine. If the check fails,
+HexBox leaves the machine running because another client could have started
+it during inspection. Check the machine name and disk before stopping it.
+
+HexBox reserves a disk ID and creates the machine from a unique local tag
+of the selected image. It checks the tag and running container ID in one
+inspection before writing the disk ID to that container. The temporary tag
+is removed on exit. `hb builder inspect` still shows the creation reference.
+If the disk ID write fails, `hb builder repair` can retry it on the same boot
+only if the Mac saved the running instance ID. Otherwise, and after a
+restart, repair requires the matching disk ID on the guest. A pending record
+allows setup to resume only for the original image. Each start reapplies the
+[resource settings](../getting-started/configuration.md#machine-size). They
+take effect at the next boot.
+
+If the machine is missing and the record is absent or valid for this builder,
+startup creates a new machine and replaces the record.
+An existing machine requires a record. Startup refuses a malformed, unreadable
+or unrelated record even when the machine is missing. Restore the
+matching state directory or return to the original `workingDirectory`.
+Migration of an older record requires a matching image hash, the original
+guest host public key and the original `<machine>-host` key comment.
+Only records containing a single generation hash use this migration.
+An older custom image can require an explicit reset because the new identity
+uses file contents. Confirm the name and save anything you need before resetting.
+
+For [changes that restart the guest](../getting-started/configuration.md#when-the-guest-restarts),
+HexBox first marks the disk as `pending` on your Mac.
+Bootstrap starts the guest with its previous init program. That
+program can read the new settings, so HexBox stops the guest again and
+boots it with the updated program. The store survives.
+
+Boot preparation and bootstrap share a guest lock to keep the idle flag,
+timeout and version consistent. HexBox marks the disk `ready` only after
+the final boot reports the requested version and its Linux boot ID together.
+If setup is interrupted, the next start repeats setup on the verified disk,
+even if you rolled back the settings or the earlier boot reported that version.
 
 ## Starting and stopping
 
-You never start or stop the machine yourself. The first SSH connection boots
-it ([How Nix reaches the builder](./networking.md) explains how), and the idle
-watchdog inside it shuts it down.
+The [first SSH connection](./networking.md) normally boots the machine and
+the idle watchdog shuts it down. To apply [resource changes](../getting-started/configuration.md#machine-size)
+sooner, run `stop-container.sh` when no builds are running.
 
-The watchdog checks for open SSH connections every 30 seconds. Once there have
-been none for the idle timeout (five minutes by default), it stops the
-machine. Its log is `/var/log/hexbox-idle.log` inside the machine, which you
-can read with `hb builder logs idle`.
+The watchdog checks for established SSH connections every 30 seconds.
+An active connection or a failed check resets the timer. Each empty check
+counts as 30 seconds, even the first one after a disconnect. With the
+default timeout, the machine stops after about five idle minutes, sometimes
+up to 30 seconds sooner. Read `/var/log/hexbox-idle.log` inside the machine
+with `hb builder logs idle`.
 
-When the machine starts, HexBox doesn't trust its reported status alone. It
-runs a quick command inside the machine to prove it actually works, and if
-that fails, stops the machine and boots it again. This recovers from the
-occasional machine that Apple's `container` reports as running but isn't
-responding.
+HexBox runs a short command to check that a running guest responds. If that
+fails, it verifies the disk ID before stopping the backing container and
+trying another boot. If the ID is missing or unreadable, recovery stops
+and leaves the running guest alone.
 
 ## Memory
 

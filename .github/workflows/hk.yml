@@ -2,6 +2,8 @@ name: Lint
 
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
   pull_request:
     types: [opened, synchronize, reopened]
   workflow_call:
@@ -21,7 +23,7 @@ jobs:
         with:
           ref: ${{ inputs.ref != '' && inputs.ref || github.sha }}
           persist-credentials: false
-      - uses: cachix/install-nix-action@v31
+      - uses: cachix/install-nix-action@8aa03977d8d733052d78f4e008a241fd1dbf36b3
         with:
           extra_nix_config: |
             experimental-features = nix-command flakes
@@ -31,8 +33,26 @@ jobs:
           install: false
       - name: Install lint tools
         run: |
-          mise install hk actionlint hadolint pkl shellcheck shfmt tombi typos aqua:Mic92/nixfmt-rs
+          # Skip the release and commit tools. Install native linters from the lockfile.
+          mise ls --local --current --json |
+            jq -r 'keys[] | select(test("^(node$|npm:|pipx:)") | not)' |
+            xargs mise install --locked
       - name: Run hk across entire repo
         run: hk check -a
-      - name: Test container machine lifecycle helpers
-        run: bash tests/container-machine-lifecycle.sh
+      - name: Check image inputs and Lix plan handling
+        run: |
+          nix eval --raw .#checks.aarch64-darwin.builder-image.drvPath
+          python3 tests/patch-lix-plan.py
+      - name: Evaluate the enabled nix-darwin example
+        run: nix eval --raw .#checks.aarch64-darwin.example.drvPath
+      - name: Test Bash, Zsh and Fish completions against the Nix-built CLI
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y fish zsh
+          bash tests/completions.sh
+      - name: Test activation, machine lifecycle and CLI
+        run: |
+          bash tests/host-scripts.sh
+          bash tests/publish-builder.sh
+          bash tests/container-machine-lifecycle.sh
+          bash tests/hb.sh

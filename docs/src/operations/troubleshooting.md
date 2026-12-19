@@ -13,22 +13,29 @@ HexBox couldn't find the `container` command. Install it (see
 [Installation](../getting-started/installation.md#1-install-apples-container)),
 then switch again.
 
-If it is installed and HexBox still can't find it, it's probably somewhere the
-Nix daemon doesn't look. HexBox checks your `PATH`, `/opt/homebrew/bin`,
-`/usr/local/bin`, and your mise shims. With mise, make sure it's installed
-globally (`mise use -g container`). Otherwise, set `containerBinary` to the
-command's full path.
+If the command works in a terminal, check
+[how HexBox finds it](../getting-started/installation.md#how-hexbox-finds-the-command).
+Set `containerBinary` to its full path if the Nix daemon cannot find it.
 
-## "could not create the builder's SSH keys" during a switch
+## "could not refresh SSH keys and known_hosts" during a switch
 
-Each switch creates the builder's SSH keys if they're missing, and this one
-couldn't. Run the key script yourself to see the error:
+Check the directory in the error message. It is the configured
+`workingDirectory`, normally `~/.local/state/hb` for the runtime owner.
+Check that `services.container-builder.user` names the account that runs
+`container` and that this account can read the existing keys and write to
+the directory. Correct any access problems, then repeat the switch.
 
-```bash
-~/.local/state/hb/bootstrap-keys.sh
-```
+The first switch refreshes the keys before installing `bootstrap-keys.sh`.
+If a previous switch already installed that helper in the directory, the
+runtime owner can run it there to see more detail.
 
-The usual cause is that HexBox can't write to `~/.local/state/hb`.
+## Switch reports a directory or lifecycle lock error
+
+Use a dedicated `workingDirectory` outside `/private/var/db/hexbox`. Neither
+directory can contain the other. If the switch reports that it expected
+a system directory and regular lock, check the system directory and
+`lifecycle.lock` for symbolic links. Restore the system-managed paths before
+switching again. Keep the same lock file while any lifecycle request is active.
 
 ## Builds fail with "platform mismatch" or "local builds are disabled"
 
@@ -45,7 +52,7 @@ used `--rebuild` or `--check`. Nix never sends those to a remote builder.
 
 ## The builder never becomes reachable
 
-`hb builder repair` stops at "SSH handshake failed", or builds hang and then
+`hb builder repair` reports a failed SSH handshake, or builds hang and then
 fail. Look at what the machine did as it started:
 
 ```bash
@@ -55,14 +62,30 @@ hb builder logs readiness
 
 Look for an image that failed to build or download, a machine that didn't
 finish booting, or SSH that never started. If you use a custom image, check
-that it includes `socat`, `base64`, `getent`, and `/sbin/init`.
+the [custom image requirements](../getting-started/configuration.md#custom-image-requirements).
 
 ## Apple's `container` service is stuck
 
-Apple's `container` is a separate service, and it occasionally gets into a bad
-state that HexBox can't prevent. `hb doctor runtime` restarts it, and
-`hb builder repair` does the same before anything else. If neither helps, try
-`container system stop` and `container system start` yourself.
+Start, stop and reset requests check the service, as does `hb doctor runtime`.
+If the status check fails, HexBox requests
+`container system start --enable-kernel-install`. If the service is still stuck,
+restart it manually when other workloads can be interrupted.
+
+HexBox never stops the service to recover one builder. Startup retries an
+inconclusive inspection once. During reset, HexBox checks whether a failed
+removal actually finished and retries once only if the machine is confirmed
+stopped.
+
+## Machine creation failed or timed out
+
+A timed-out creation can finish after HexBox has discarded its reservation.
+Run `hb builder inspect`. If the machine is confirmed absent, retry
+`hb builder repair`. If inspection itself fails, check the runtime first.
+
+If a machine appears without a matching record, HexBox cannot verify it.
+Confirm which machine it is and save any data you need. Restore the matching
+state directory if available. Only use `hb builder reset` if you intend to
+delete that machine and its store.
 
 ## Downloads from cache.nixos.org fail
 
@@ -73,15 +96,17 @@ it needs working DNS and internet access. Run:
 hb doctor dns
 ```
 
-It checks whether the builder can reach common websites, and restarts Apple's
-`container` service if not. If it still fails, check your Mac's own network,
-VPN, or proxy settings.
+HexBox starts the builder and checks TCP port 443 on Google, GitHub and the
+Nix cache. If a target is unreachable, it repeats the three probes once.
+Check the individual results and your Mac's network, VPN or proxy settings.
 
 ## Builds fail because `pasta` can't open `/dev/net/tun`
 
 Sandboxed builds use `pasta` for networking, which needs `/dev/net/tun`. The
-builder sets that up each time it boots. Run `hb builder repair` to restart
-it, then check from inside:
+builder attempts setup on boot. Repair can reuse a running guest. When no
+jobs are running, run `stop-container.sh` from your `workingDirectory`
+(`~/.local/state/hb/stop-container.sh` by default). Then run
+`hb builder repair` and check from inside the guest.
 
 ```bash
 hb builder ssh getent group nixbld
@@ -94,11 +119,43 @@ On M1 and M2 Macs, VM tests run in slow software emulation, and several at
 once overload the builder. Set `maxJobs` to 1 or 2; see
 [Configuration](../getting-started/configuration.md#on-m1-and-m2-macs-keep-maxjobs-low).
 
-## Everything the builder had built is gone
+## The working directory belongs to another machine
 
-The builder's `/nix` store survives stopping and starting. It's emptied when
-the machine is replaced: by `hb builder reset`, or by HexBox after you change
-the builder image. The next builds will download or rebuild what they need.
+Each builder needs its own state directory. To use the original builder,
+restore its `containerName` and `workingDirectory` together and switch again.
+For a second builder, choose a separate `workingDirectory` and switch.
+Start, stop and reset all reject another machine’s record.
+
+## Stale or missing active configuration
+
+A switch may have completed while the request was waiting. Retry with
+`/usr/local/bin/hb builder repair`. If the active marker is missing, repeat
+the switch before retrying.
+
+## Guest did not activate the requested bootstrap version
+
+Check `hb builder logs boot` for problems during guest preparation. Correct
+the error and run `hb builder repair` to retry setup on the verified disk.
+
+## Startup cannot verify the machine
+
+If initial setup failed, fix the reported error and run `hb builder repair`
+with the same image **before stopping the guest**. Until the disk ID is in
+place, HexBox can only retry on the original running container if it saved
+that container's ID. If creation failed or HexBox could not save either
+identifier, inspect the machine with `hb builder inspect`.
+
+Check `containerName` and `workingDirectory`. Restore the original state directory
+or its matching `machine-generation` file from backup. If a different machine
+already owns the name, choose a new name and a separate directory. Reset only
+when you intend to erase the named machine's store.
+
+## Image changed or the builder store is empty
+
+The builder's `/nix` store survives stopping and starting. If the configured
+image changes, startup and builds sent to HexBox fail until you restore
+the previous settings or run `hb builder reset`. Reset deletes the guest
+store. The next builds will download or rebuild what they need.
 
 ## Containers can't reach `host.container.internal`
 
