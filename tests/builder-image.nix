@@ -1,5 +1,7 @@
 # A registry tag cannot satisfy a local recipe. The source path itself is
 # unstable across flake revisions, so compare content and context separately.
+# Arguments:
+#   emptyDirectory provides a Nix store reference for an explicit empty build context.
 emptyDirectory:
 let
   versions = (import ../modules/runtime-versions.nix).builderImage;

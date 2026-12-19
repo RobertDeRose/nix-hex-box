@@ -31,8 +31,9 @@ and [when an image change requires a reset](docs/src/getting-started/configurati
 
 ## Working on HexBox
 
-- The module is `modules/container-builder.nix`. The flake exports it as both
-  `darwinModules.default` and `darwinModules.container-builder`.
+- The flake wraps `modules/container-builder.nix` with its own `hb` parser.
+  Both `darwinModules.default` and `darwinModules.container-builder` export
+  that wrapper.
 - [Development and testing](docs/src/reference/design-notes.md#working-on-hexbox)
   covers the generated CLI, completions, image and host tests.
 - The website is plain HTML in `site/`. The documentation is a Docusaurus site
