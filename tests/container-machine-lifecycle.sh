@@ -135,7 +135,6 @@ expect_refusal() {
 
 new_fixture creation missing
 # A rejected request cannot justify stopping the owner's other containers.
-echo missing > "$tmp/machine"
 touch "$tmp/reject-create"
 machine_create_memory=invalid expect_failure
 assert_contains 'invalid memory size' "$tmp/error"
@@ -185,7 +184,6 @@ assert_equal "$(cat "$tmp/original")" "$(cat "$record")"
 
 new_fixture inspection ready
 # One transient inspection timeout does not justify stopping the whole service.
-: > "$log"
 touch "$tmp/slow"
 lifecycle
 reject_command 'system stop'
@@ -199,7 +197,6 @@ done
 
 new_fixture stale-wrapper ready
 # Old CLI invocations cannot undo a newly activated configuration.
-: > "$log"
 machine_request=previous-wrapper machine_generation=$(printf '%064d' 3) expect_failure
 machine_request=previous-wrapper machine_action=reset expect_failure
 # The previous state directory can still contain a matching obsolete marker.
@@ -244,12 +241,10 @@ done
 
 new_fixture migration ready
 # A legacy record is tied to the old machine by the installed host public key.
-echo running > "$tmp/machine"
 echo "$machine_generation" > "$record"
 rm "$tmp/disk-id"
 echo 'ssh-ed25519 original nix-builder-host' > "$workdir/ssh_host_ed25519_key.pub"
 echo 'ssh-ed25519 unrelated nix-builder-host' > "$tmp/guest-key"
-: > "$log"
 expect_failure
 cp "$workdir/ssh_host_ed25519_key.pub" "$tmp/guest-key"
 machine_name=other expect_failure
@@ -334,46 +329,61 @@ for state in running stopped swap-after-boot swap-on-read; do
   assert_equal running "$(cat "$tmp/machine")"
 done
 
-new_fixture image ready
-# An image change alone cannot authorize replacing even a verified disk.
-machine_generation=$(printf '%064d' 2)
-: > "$log"
-expect_failure
-assert_contains 'hb builder reset' "$tmp/error"
-image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe expect_failure
-reject_command 'image pull'
-reject_command 'build --pull'
-reject_command 'machine rm'
-reject_command 'stop '
-reject_command 'machine create'
+# Select a local recipe after creating the fixture with its registry image.
+# Globals:
+#   Sets image_tag and image_containerfile for the current machine_generation.
+use_local_recipe() {
+  image_tag=localhost/hexbox-builder:$machine_generation
+  image_containerfile=recipe
+}
 
-new_fixture image-preparation ready
-# Even an explicit reset must prepare the image before removing a disk.
-machine_action=reset
-touch "$tmp/pull-failure" "$tmp/build-failure"
-expect_failure
-image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe expect_failure
-assert_contains 'image pull' "$log"
+# A changed image requires an explicit reset before any pull or build.
+new_fixture registry-image-change ready
+machine_generation=$(printf '%064d' 2) expect_refusal
+assert_contains 'hb builder reset' "$tmp/error"
+reject_command 'image pull'
+
+new_fixture local-image-change ready
+machine_generation=$(printf '%064d' 2)
+use_local_recipe
+expect_refusal
+assert_contains 'hb builder reset' "$tmp/error"
+reject_command 'build --pull'
+
+# A reset must prepare the replacement image before touching the current disk.
+new_fixture reset-pull-failure ready
+touch "$tmp/pull-failure"
+machine_action=reset expect_refusal
+assert_contains "image pull $image_tag" "$log" -Fx
+assert_record ready
+
+new_fixture reset-build-failure ready
+touch "$tmp/build-failure"
+use_local_recipe
+machine_action=reset expect_refusal
 assert_contains 'build --pull' "$log"
-reject_command 'machine rm'
-reject_command 'machine stop'
-rm "$tmp/pull-failure" "$tmp/build-failure"
+assert_record ready
+
+new_fixture reset-tag-failure ready
 touch "$tmp/tag-failure"
-expect_failure
-reject_command 'machine rm'
+machine_action=reset expect_refusal
+assert_contains "image tag $image_tag localhost/hexbox-machine:" "$log"
+assert_record ready
+
 new_fixture image-build ready
-machine_action=reset
-image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe lifecycle
+use_local_recipe
+machine_action=reset lifecycle
 assert_contains "build --pull --progress plain -f recipe -t localhost/hexbox-builder:$machine_generation" "$log"
 assert_contains "image tag localhost/hexbox-builder:$machine_generation localhost/hexbox-machine:" "$log"
+
 new_fixture image-cache ready
 touch "$tmp/cached"
-machine_action=reset image_tag=localhost/hexbox-builder:$machine_generation image_containerfile=recipe lifecycle
+use_local_recipe
+machine_action=reset lifecycle
 assert_contains "image tag localhost/hexbox-builder:$machine_generation localhost/hexbox-machine:" "$log"
 assert_contains "machine create localhost/hexbox-machine:$(cat "$tmp/disk-id") " "$log"
 reject_command 'build --pull'
 reject_command 'image pull'
-rm "$tmp/cached"
 
 new_fixture reset-late-removal ready
 touch "$tmp/busy" "$tmp/late-remove"
@@ -420,7 +430,6 @@ touch "$tmp/interrupt"
 machine_create_memory=1G expect_failure
 rm "$tmp/interrupt"
 assert_record pending
-machine_action=start
 : > "$log"
 machine_generation=$(printf '%064d' 9) expect_failure
 mv "$tmp/disk-id" "$tmp/original-id"
@@ -508,13 +517,11 @@ lifecycle
 assert_record ready
 reject_command 'machine create'
 
-new_fixture lock missing
 # A delayed first creation must hold the lock across the entire transition.
 for other in start stop reset; do
-  : > "$log"
-  echo missing > "$tmp/machine"
+  new_fixture "lock-$other" missing
   touch "$tmp/hold"
-  machine_action=start lifecycle &
+  lifecycle &
   first=$!
   for ((i = 0; i < 100; i++)); do
     if [ -f "$tmp/creating" ]; then break; fi
