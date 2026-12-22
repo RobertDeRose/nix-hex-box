@@ -1,87 +1,39 @@
-# HexBox Specification
+# HexBox specification
 
 ## Scope
 
-`nix-hex-box` provides a `nix-darwin` module that turns Apple `container` into a
-local `aarch64-linux` remote builder for Nix.
+HexBox is a nix-darwin module that registers a persistent Apple `container`
+machine as an `aarch64-linux` Nix builder on an Apple silicon Mac. The runtime
+belongs to a macOS user. The module configures the host and guest. The operator
+installs and maintains Apple `container`.
 
-The module declares and manages:
+## Contracts
 
-- `nix.buildMachines`
-- SSH config for `nix-builder` and `container-builder`
-- helper scripts in `/Users/<username>/.local/state/hb`
-- an optional custom builder-image Containerfile
-- a persistent Apple `container machine`
-- readiness checks before considering startup successful
-- guest-side idle shutdown based on active SSH connections
+- **Activation.** Each machine name has its own state directory. Activation,
+  start, stop and reset serialize on a system-wide lock. A queued request
+  must still match the active configuration. A failed publication attempts
+  to restore the previous files and ownership before releasing the lock.
+  See [managed files and recovery](src/architecture/generated-files.md).
+- **Disk identity.** A name identifies a machine in the runtime. It cannot
+  prove disk identity. Reuse requires a matching image and disk record or
+  verified legacy migration. A pending record reserves a new disk or marks
+  an interrupted update. Only the requested policy on the final Linux boot
+  completes setup. See [machine lifecycle](src/architecture/runtime-model.md).
+- **Replacement.** Ordinary startup preserves the guest store. Reset obtains
+  the replacement image before removing a machine and deletes its store.
+  [Image selection](src/getting-started/configuration.md#using-your-own-builder-image)
+  defines which changes require replacement.
+- **Transport.** Normal SSH connections can start the machine or apply a
+  pending update. Diagnostic probes can only use an already running
+  instance. See [SSH routing](src/architecture/networking.md).
+- **Verification.** Status is informational. Repair and reset check login
+  after startup. The build test targets the selected guest and bypasses
+  host scheduling. See [command behavior and deadlines](src/operations/verification.md).
+- **Recovery.** A machine failure never authorizes restarting the shared
+  Apple service. See [troubleshooting](src/operations/troubleshooting.md).
 
-The default image is pulled from this repository's GitHub Container Registry
-package as
-`ghcr.io/robertderose/nix-hex-box/hexbox-builder:latest`.
+## Reference
 
-Scheduled builds refresh `latest` for Alpine package updates. Image-definition
-changes on `main` also publish the versioned tag
-`alpine-3.22-lix-2.95.2-2`.
-
-Users can set `services.container-builder.imageContainerfile` to build a local
-custom image instead.
-
-## Runtime Model
-
-- Durable host state lives under `/Users/<username>/.local/state/hb`.
-- The builder is a persistent Apple `container machine` named by
-  `services.container-builder.containerName`.
-- Machine creation uses Apple's normal boot path for first-time user setup;
-  startup then proves liveness with a bounded `container machine run ... true`
-  probe and retries stale machine state after stopping it.
-- The guest `/nix` store lives in the machine's persistent storage and survives
-  stop/start cycles.
-- `hb builder reset` removes and recreates the machine, which deletes guest-local
-  store contents.
-- SSH access uses `ProxyCommand ~/.local/state/hb/proxy.sh`.
-- The proxy uses `container machine run --root -i ... socat STDIO TCP:127.0.0.1:<containerPort>`,
-  so it starts the machine on demand, closes cleanly when SSH finishes, and does
-  not depend on a stable machine IP.
-- When invoked by macOS root, the proxy sudoes back to the runtime-owning user
-  before running Apple `container`.
-- The guest SSH user is `builder`.
-- The remote `nix-daemon` is reached through a narrow passwordless sudo wrapper
-  inside the guest.
-- Boot-time guest preparation provisions the standard `nixbld` build users and
-  makes `/dev/net/tun` available to Lix sandbox networking.
-- When idle shutdown is enabled, a guest watchdog checks for established SSH
-  connections every 30 seconds. Once none have existed for the configured
-  timeout, it signals the guest's init (PID 1), which powers the machine off.
-- The SSH proxy waits up to 30 seconds for guest `sshd` to accept connections.
-  The full SSH-login readiness check, bounded by `readiness.timeoutSeconds`,
-  runs only in `hb builder repair` and `hb builder reset`.
-
-## Helper Commands
-
-The `hb` helper exposes:
-
-- `hb builder status`
-- `hb builder repair`
-- `hb builder test`
-- `hb builder reset`
-- `hb builder ssh`
-- `hb builder inspect`
-- `hb builder gc`
-- `hb builder logs readiness`
-- `hb builder logs boot`
-- `hb builder logs idle`
-- `hb doctor`
-- `hb doctor runtime`
-- `hb doctor dns`
-- `hb doctor host [PORT]`
-
-## Known Constraints
-
-- Apple `container` is still an external mutable runtime and can require
-  operational recovery.
-- The default builder image depends on GHCR availability. Custom local image
-  builds depend on the configured Containerfile inputs.
-- Removing the builder machine removes guest-local build outputs.
-- macOS virtualization only offers partial memory ballooning, so reclaimed guest
-  memory is returned reliably when the builder powers off rather than
-  continuously while it stays running.
+- [Module options and host Nix settings](src/reference/options.md)
+- [Design decisions, limits and development](src/reference/design-notes.md)
+- [Guest image requirements](src/getting-started/configuration.md#custom-image-requirements)

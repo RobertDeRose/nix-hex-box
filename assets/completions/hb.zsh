@@ -1,16 +1,18 @@
 #compdef hb
-# Generated from scripts/hb.sh by scripts/generate-hb-assets.sh.
+# Keep this completion in sync with the commands in scripts/hb.sh.
 
 local -a top_commands builder_commands builder_help_commands builder_log_targets builder_log_options
 local -a doctor_commands doctor_help_commands
 
-top_commands=('builder' 'doctor' 'help' '--help' '-h' '--version' '-V')
-builder_commands=('status' 'logs' 'test' 'repair' 'reset' 'gc' 'inspect' 'ssh' 'help')
 builder_help_commands=('status' 'logs' 'test' 'repair' 'reset' 'gc' 'inspect' 'ssh')
 builder_log_targets=('idle' 'readiness' 'boot')
 builder_log_options=('-f' '--follow' '-n' '--lines' '-h' '--help')
-doctor_commands=('runtime' 'dns' 'host' 'help')
 doctor_help_commands=('runtime' 'dns' 'host')
+
+local -a help_topics=(builder doctor)
+top_commands=("${help_topics[@]}" help --help -h --version -V)
+builder_commands=("${builder_help_commands[@]}" help)
+doctor_commands=("${doctor_help_commands[@]}" help)
 
 if ((CURRENT == 2)); then
   _describe 'command' top_commands
@@ -26,7 +28,17 @@ case "$words[2]" in
 
     case "$words[3]" in
       logs)
-        if ((CURRENT == 4)) && [[ "$words[CURRENT]" != -* ]]; then
+        case "$words[CURRENT - 1]" in
+          -n | --lines) return 0 ;;
+        esac
+        local word
+        for word in "${words[@]:3:$((CURRENT - 4))}"; do
+          if [[ " ${builder_log_targets[*]} " == *" $word "* ]]; then
+            builder_log_targets=()
+            break
+          fi
+        done
+        if ((${#builder_log_targets})) && [[ $words[CURRENT] != -* ]]; then
           _describe 'log target' builder_log_targets
           return
         fi
@@ -34,9 +46,6 @@ case "$words[2]" in
         ;;
       help)
         _describe 'builder command' builder_help_commands
-        ;;
-      ssh)
-        return
         ;;
     esac
     ;;
@@ -46,11 +55,11 @@ case "$words[2]" in
       return
     fi
 
-    if [[ "$words[3]" == help ]]; then
+    if [[ $words[3] == help ]]; then
       _describe 'doctor command' doctor_help_commands
     fi
     ;;
   help)
-    _describe 'command' doctor_commands
+    _describe 'command' help_topics
     ;;
 esac

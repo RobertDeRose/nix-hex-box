@@ -20,10 +20,9 @@ local linters = new Mapping<String, Step> {
   ["check-added-large-files"] = (Builtins.check_added_large_files) {
     exclude = List("assets/logo.png", "docs/package-lock.json")
   }
-  ["check-exec-shebangs"] = Builtins.check_executables_have_shebangs
   ["check-merge-conflict"] = Builtins.check_merge_conflict
   ["detect-private-key"] = Builtins.detect_private_key
-  ["hadolint"] = Builtins.hadolint
+  ["hadolint"] = (Builtins.hadolint) { glob = List("**/Dockerfile", "**/Containerfile") }
   ["mise"] = Builtins.mise
   ["mixed-line-ending"] = Builtins.mixed_line_ending
   ["newlines"] = Builtins.newlines

@@ -1,16 +1,11 @@
 { ... }:
 {
-  imports = [
-    # Add this module from your flake inputs:
-    # inputs.hexbox.darwinModules.default
-  ];
-
+  # Include this module alongside inputs.hexbox.darwinModules.default.
   services.container-builder = {
     enable = true;
-    cpus = 4;
-    maxJobs = 4;
+    memory = "8G";
 
-    # Optional if you want to override config.system.primaryUser.
+    # Set user if system.primaryUser is unset or another user owns the runtime.
     # user = "myuser";
   };
 }

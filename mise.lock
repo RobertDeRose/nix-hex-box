@@ -44,25 +44,6 @@ url = "https://github.com/Mic92/nixfmt-rs/releases/download/0.5.1/nixfmt-aarch64
 url_api = "https://api.github.com/repos/Mic92/nixfmt-rs/releases/assets/432909970"
 provenance = "github-attestations"
 
-[[tools.argc]]
-version = "1.23.0"
-backend = "github:sigoden/argc"
-
-[tools.argc."platforms.linux-arm64"]
-checksum = "sha256:fafa260d8c954c8735f5d9ef9343341bea7b5385d39368dffd012624889ab82b"
-url = "https://github.com/sigoden/argc/releases/download/v1.23.0/argc-v1.23.0-aarch64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/sigoden/argc/releases/assets/271168963"
-
-[tools.argc."platforms.linux-x64"]
-checksum = "sha256:ece3247d2e8e30a6cd9f68028f48d2ad13d7c216bb32e0fc4d484eeecde420f4"
-url = "https://github.com/sigoden/argc/releases/download/v1.23.0/argc-v1.23.0-x86_64-unknown-linux-musl.tar.gz"
-url_api = "https://api.github.com/repos/sigoden/argc/releases/assets/271167935"
-
-[tools.argc."platforms.macos-arm64"]
-checksum = "sha256:463c5efab96e1bd0d601a6195dda5e194d8ef1e57dec7e154534df44557656cc"
-url = "https://github.com/sigoden/argc/releases/download/v1.23.0/argc-v1.23.0-aarch64-apple-darwin.tar.gz"
-url_api = "https://api.github.com/repos/sigoden/argc/releases/assets/271169075"
-
 [[tools.hadolint]]
 version = "2.14.0"
 backend = "aqua:hadolint/hadolint"

@@ -1,16 +1,29 @@
 ---
-description: The scripts, SSH configuration, and keys HexBox keeps in ~/.local/state/hb, and which ones each switch rewrites.
+description: Where HexBox stores keys, runtime scripts, system SSH configuration and lifecycle state.
 ---
 
 # Files HexBox manages
 
-HexBox keeps its files in `~/.local/state/hb`. Every switch rewrites the
-scripts and SSH configuration there from your Nix configuration, so don't edit
-them by hand; change your configuration instead.
+The default `workingDirectory` is `~/.local/state/hb`. Every switch rewrites the
+scripts there from your Nix configuration, so don't edit
+them by hand. Change your configuration instead.
 
 ## Keys
 
-The first switch creates these, and later switches never overwrite them:
+The first switch creates two key pairs. Later switches keep the private keys,
+restore ownership of the state files, rebuild missing public halves and
+replace `known_hosts` atomically. Activation keeps a backup of each generated
+file while it installs the new configuration. If publication fails, it
+tries to restore the previous CLI, SSH configuration and startup scripts
+before releasing the lock. If a file cannot be restored, the error names
+the destination and the backup directory. Correct the reported filesystem
+problem and move the directory's `previous` file back to that destination
+before retrying the switch.
+
+Rollback also restores the directory mode and each existing entry's original
+owner and group, including separately restored keys. Keep this directory
+dedicated to HexBox because a successful activation assigns the whole tree
+to the configured runtime owner and group.
 
 | File | What it is |
 |---|---|
@@ -18,9 +31,9 @@ The first switch creates these, and later switches never overwrite them:
 | `ssh_host_ed25519_key`, `ssh_host_ed25519_key.pub` | The builder's own host key |
 | `known_hosts` | Lets SSH check it's talking to your builder |
 
-Deleting the keys locks your Mac out of the builder. If you need new keys,
-delete them, switch again to create new ones, and then run `hb builder reset`,
-so the machine is recreated with the new keys.
+Keep a backup of the state directory when moving it. If you lose a private
+key, restore your backup. If you choose to replace the key instead, switch
+again and run `hb builder reset`. A reset deletes the guest store.
 
 ## Scripts
 
@@ -28,24 +41,31 @@ so the machine is recreated with the new keys.
 |---|---|
 | `bootstrap-keys.sh` | Creates any missing keys above; each switch runs it |
 | `start-container.sh` | Starts the builder, creating or updating it as needed |
-| `stop-container.sh` | Stops the builder |
+| `stop-container.sh` | Stops only the verified running builder under the lifecycle lock |
 | `reset-container.sh` | Deletes the builder and creates a fresh one |
-| `bootstrap-machine.sh` | Sets up a new machine (used by `start-container.sh`) |
-| `proxy.sh` | The SSH `ProxyCommand` described in [How Nix reaches the builder](./networking.md) |
-| `ssh-wrapper.sh` | Runs SSH with HexBox's configuration |
-| `reconcile-host-container-internal.sh` | Creates or removes the `host.container.internal` name |
+
+A switch retires obsolete launch agents and earlier helpers such as
+`proxy.sh`, `ssh-wrapper.sh`, `bootstrap-machine.sh` and the working directory’s
+SSH configuration copies. The proxy and privileged DNS helper run from
+the Nix store. System SSH uses the configuration under `/private/var/db/hexbox`.
 
 ## Configuration and state
 
 | File | What it is |
 |---|---|
-| `ssh_config`, `ssh_config_root` | SSH settings for the two builder host names |
-| `machine-generation` | Which image the current machine was built from; a mismatch makes HexBox recreate it |
-| `hexbox-readiness.log` | What `hb builder repair` and `hb builder reset` saw while waiting for SSH |
-| `builder-image/Containerfile` | A copy of your Containerfile, if you set `imageContainerfile` |
+| `machine-generation` | Setup phase, disk ID, image identity and machine name. A pending enrollment adds the first backing container ID as a fifth field |
+| `hexbox-readiness.log` | Start and outcome of each SSH wait. Each switch clears this log |
+| `builder-image/Containerfile` | Custom images only. A copy for inspection. Builds use the recipe in the Nix store |
 
 ## Elsewhere
 
+- `/private/var/db/hexbox` is managed by root. The runtime opens
+  `lifecycle.lock` read-only to serialize activation, startup, stop and reset.
+  Only activation writes `active-machine`, which identifies the active
+  lifecycle program. The system SSH configuration here is published with
+  that marker and uses the proxy in the Nix store. These paths stay fixed when `workingDirectory` changes.
 - `/usr/local/bin/hb` is the `hb` helper.
-- `/etc/ssh/ssh_config.d/201-container-builder.conf` makes `ssh nix-builder`
-  work from any terminal, and lets the Nix daemon find the builder.
+- `/etc/ssh/ssh_config.d/201-container-builder.conf` includes
+  `/private/var/db/hexbox/ssh_config`. Once installed, the include follows
+  state directory changes even if a later nix-darwin step fails to update
+  `/etc`.

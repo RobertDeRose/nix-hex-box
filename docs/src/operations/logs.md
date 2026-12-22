@@ -23,14 +23,16 @@ machine won't start, or starts but never becomes reachable. It shows the
 guest setup too, including the `/dev/kvm is unavailable` line on Macs without
 nested virtualization.
 
-**`readiness`** records each attempt to log in over SSH during
-`hb builder repair` and `hb builder reset`, and whether it timed out. It lives
-on your Mac, at `~/.local/state/hb/hexbox-readiness.log`.
+**`readiness`** records the start and outcome of each SSH wait during repair
+or reset. Each wait can include several login attempts. The log lives at
+`~/.local/state/hb/hexbox-readiness.log` on your Mac. Switching clears it.
 
 **`idle`** is the watchdog that shuts the builder down. Every 30 seconds it
 writes whether anyone is connected and how long it has been idle. Read it if
 the builder shuts down too soon, or never does. It lives inside the machine,
-so reading it starts the machine.
+so reading it starts the machine. Following it holds an SSH connection open
+and can prevent idle shutdown. With `idleShutdown.enable = false`, the watchdog
+does not run. The log may be missing or left over from an earlier boot.
 
 ## The builder's Nix daemon
 
