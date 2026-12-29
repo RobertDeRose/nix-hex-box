@@ -64,6 +64,7 @@ publish() {
 #   tools, file_count, destinations, stages, state_directory, previous_mode, ownership_log
 # Arguments:
 #   Exit status of the activation subshell.
+# shellcheck disable=SC2329 # The EXIT trap calls this function.
 finish_publication() {
   local i path stage previous_owner
   # One failed cleanup must not prevent restoration of the other files.
